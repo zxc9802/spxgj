@@ -289,7 +289,7 @@ talk.recoverTalkJobs();
 motion.recoverMotionJobs();
 talk.startPoller();
 
-const server = app.listen(config.port, '127.0.0.1', () => {
+const server = app.listen(config.port, '0.0.0.0', () => {
   console.log(`\n  ✦ 帧作 · AI 短视频工坊已启动`);
   console.log(`  → http://localhost:${config.port}\n`);
   if (!config.h3.apiKey) console.warn('  ⚠ 未配置 H3_API_KEY（.env）');
