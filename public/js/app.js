@@ -1,6 +1,6 @@
 import { $, $$, api, toast, icon, hydrateIcons, confirmModal, esc, relTime } from './ui.js';
 import { initTalk, openTalkJob, talkCurrentId, setTalkFlow } from './talk.js';
-import { initMotion, openMotionJob, motionCurrentId } from './motion.js';
+import { initMotion, openMotionJob, motionCurrentId, pauseMotionPlayback } from './motion.js';
 import { WORK_PREFIX, rememberWork, forgetWork, hasWork, listWorks } from './work-history.js';
 
 let mode = 'talk'; // 'talk' 口播视频 | 'caption' 视频加花字 | 'motion' 文字动画
@@ -81,6 +81,7 @@ function setMode(m, user) {
   });
   $('#talkView').hidden = m === 'motion';
   $('#motionView').hidden = m !== 'motion';
+  if (m !== 'motion') pauseMotionPlayback();
   moveThumb();
   if (user) {
     const id = currentId();

@@ -253,7 +253,7 @@ app.post(
   '/api/motion/:id/render',
   upload.single('bgm'),
   wrap(async (req, res) => {
-    res.json({ job: motion.renderMotion(req.params.id, req.file) });
+    res.json({ job: motion.renderMotion(req.params.id, req.file, req.body?.bgmId) });
   })
 );
 

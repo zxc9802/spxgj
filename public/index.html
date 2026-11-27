@@ -536,7 +536,7 @@
           <div class="range-ticks"><span>5s</span><span>15s</span><span>25s</span><span>35s</span><span>45s</span><span>60s</span></div>
         </div>
         <div class="field">
-          <span class="label">背景音乐 <em>可选，导出时混入</em></span>
+          <span class="label">背景音乐 <em id="mBgmHint">未指定时，从音乐库随机选一首</em></span>
           <label class="bgm-drop" id="bgmDrop">
             <input type="file" accept="audio/*,.m4a,.aac,.wav,.mp3" hidden id="bgmInput" />
             <span class="drop-ic sm"><i data-icon="music"></i></span>
@@ -544,11 +544,16 @@
             <button class="lib-save" id="bgmSave" type="button" hidden><i data-icon="bookmark"></i><span>存入音乐库</span></button>
             <button class="icon-btn sm" id="bgmClear" type="button" hidden aria-label="移除音乐"><i data-icon="x"></i></button>
           </label>
-          <div class="lib lib-music">
+          <div class="lib lib-music" id="musicLibrary">
             <div class="lib-head">
               <span class="lib-title"><i data-icon="library"></i>音乐库</span>
               <span class="lib-sub">点一下直接使用，再点取消</span>
             </div>
+            <button class="bgm-drop music-upload" id="musicUpload" type="button">
+              <span class="drop-ic sm"><i data-icon="upload"></i></span>
+              <span class="bgm-text" id="musicUploadText">拖入多首音乐，或点击选择文件</span>
+            </button>
+            <input id="musicUploadInput" type="file" accept="audio/*,.m4a,.aac,.wav,.mp3,.flac,.ogg,.opus,.webm" multiple hidden />
             <div class="mlib" id="musicLib"></div>
           </div>
         </div>
@@ -635,6 +640,7 @@
           <div class="screen" id="mScreen" style="--ar: 9/16">
             <iframe id="mFrame" title="动画预览" hidden></iframe>
             <video id="mVideo" playsinline controls hidden></video>
+            <audio id="mBgmAudio" preload="auto" loop hidden></audio>
 
             <div class="m-demo" id="mDemo" data-theme="sunny">
               <i class="sh sh1"></i><i class="sh sh2"></i><i class="sh sh3"></i><i class="sh sh4"></i>

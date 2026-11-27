@@ -24,6 +24,9 @@ const M = {
   bgm: null,
   bgmLib: '', // 背景音乐来自 / 已存入音乐库时，对应的素材库 id
   bgmSaving: false,
+  autoBgm: null,
+  previewSource: null,
+  previewAudioBlocked: false,
   job: null,
   busy: false,
   code: '',
@@ -90,6 +93,7 @@ export function initMotion(config, { onChange } = {}) {
     saveBgm();
   });
   $('#musicLib').addEventListener('click', onMusicLibClick);
+  bindMusicUpload();
   onLibrary(renderBgm);
   loadLibrary().catch(() => {});
 
@@ -155,10 +159,11 @@ function bindRatio() {
   set(M.ratio);
 }
 
-function setScreen(ratio) {
-  const s = cfg?.motion?.ratios?.[ratio] || { w: 1080, h: 1920 };
+function setScreen(ratio, size) {
+  const s = size || cfg?.motion?.ratios?.[ratio] || { w: 1080, h: 1920 };
   const sc = $('#mScreen');
   sc.style.setProperty('--ar', `${s.w}/${s.h}`);
+  sc.parentElement.style.setProperty('--motion-ratio', s.w / s.h);
   sc.classList.toggle('is-landscape', s.w > s.h);
   fitFrame(s.w, s.h);
 }
@@ -193,6 +198,68 @@ function updateDur() {
 
 let libAudio = null;
 
+function bindMusicUpload() {
+  const library = $('#musicLibrary');
+  const button = $('#musicUpload');
+  const input = $('#musicUploadInput');
+  const label = $('#musicUploadText');
+  const idle = label.textContent;
+
+  async function upload(files) {
+    if (!files.length || button.disabled) return;
+    button.disabled = true;
+    setIcon(button, 'loader');
+    let added = 0;
+    let duplicates = 0;
+    const failures = [];
+    try {
+      label.textContent = `正在准备上传 ${files.length} 首音乐…`;
+      await loadLibrary().catch(() => {});
+      for (const [index, file] of files.entries()) {
+        label.textContent = `正在上传 ${index + 1} / ${files.length} 首音乐…`;
+        try {
+          const { existed } = await saveToLibrary('music', file);
+          if (existed) duplicates++;
+          else added++;
+        } catch (err) {
+          failures.push(`${file.name}：${err.message}`);
+        }
+      }
+    } finally {
+      button.disabled = false;
+      setIcon(button, 'upload');
+      label.textContent = idle;
+    }
+
+    const result = [`已存入 ${added} 首`];
+    if (duplicates) result.push(`重复 ${duplicates} 首`);
+    if (failures.length) result.push(`失败 ${failures.length} 个`);
+    const detail = failures.length ? `。${failures.slice(0, 3).join('；')}` : '';
+    toast(result.join('，') + detail, failures.length ? 'err' : 'ok', failures.length ? 8000 : 4200);
+  }
+
+  button.addEventListener('click', () => input.click());
+  input.addEventListener('change', () => {
+    const files = [...input.files];
+    input.value = '';
+    upload(files);
+  });
+  library.addEventListener('dragover', (event) => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = button.disabled ? 'none' : 'copy';
+    library.classList.toggle('is-over', !button.disabled);
+  });
+  library.addEventListener('dragleave', (event) => {
+    if (!library.contains(event.relatedTarget)) library.classList.remove('is-over');
+  });
+  library.addEventListener('drop', (event) => {
+    event.preventDefault();
+    library.classList.remove('is-over');
+    upload([...(event.dataTransfer?.files || [])]);
+  });
+}
+
 function setBgm(file, libId) {
   M.bgm = file;
   M.bgmLib = file ? libId : '';
@@ -214,13 +281,14 @@ function renderBgm() {
   setIcon(save, M.bgmLib ? 'check' : M.bgmSaving ? 'loader' : 'bookmark');
   save.querySelector('span').textContent = M.bgmLib ? '已在音乐库' : M.bgmSaving ? '保存中…' : '存入音乐库';
   renderMusicLib();
+  refreshPreviewMusic();
 }
 
 function renderMusicLib() {
   const list = libItems('music');
   const box = $('#musicLib');
   if (!list.length) {
-    box.innerHTML = '<p class="lib-empty">还没有保存的音乐。上传后点「存入音乐库」，下次直接选用。</p>';
+    box.innerHTML = '<p class="lib-empty">还没有保存的音乐。</p>';
     return;
   }
   const playing = libAudio?.dataset.id;
@@ -266,7 +334,7 @@ async function onMusicLibClick(e) {
   if (!it) return;
   if (b.dataset.act === 'play') {
     if (libAudio?.dataset.id === it.id) return stopLibAudio();
-    stopLibAudio();
+    pauseMotionPlayback();
     libAudio = new Audio(it.url);
     libAudio.dataset.id = it.id;
     libAudio.onended = stopLibAudio;
@@ -307,6 +375,7 @@ function setBusy(b, text) {
   $('#mExport').disabled = b || M.job?.status === 'rendering';
   $('#mBusy').hidden = !b;
   if (b) {
+    pauseMotionPlayback();
     $('#mDemo').hidden = true;
     $('#mFrame').hidden = true;
     $('#mVideo').hidden = true;
@@ -496,7 +565,8 @@ function loadMotion(job, { fromStream } = {}) {
   onJobChange(job);
   setBusy(false);
   if (!job.html) {
-    $('#mDemo').hidden = false;
+    pauseMotionPlayback();
+    setPv('live');
     return;
   }
   M.code = job.html;
@@ -506,10 +576,13 @@ function loadMotion(job, { fromStream } = {}) {
   $('#codeEdit').hidden = false;
   $('#reviseCard').hidden = false;
   $('#exportBar').hidden = false;
-  setScreen(job.input?.ratio || M.ratio);
+  setScreen(job.input?.ratio || M.ratio, job.size);
   const fr = $('#mFrame');
   const src = `/motion-page/${job.id}?v=${job.revision || 0}`;
   if (fr.dataset.src !== src) {
+    M.t = 0;
+    M.playing = !$('#motionView').hidden;
+    M.previewAudioBlocked = false;
     fr.dataset.src = src;
     fr.src = src;
   }
@@ -570,11 +643,15 @@ function stopPolling() {
 }
 
 async function exportVideo() {
-  if (!M.job?.id) return;
+  const id = M.job?.id;
+  if (!id) return;
   try {
+    if (!M.bgm) await loadLibrary();
+    if (M.job?.id !== id) return;
     const fd = new FormData();
     if (M.bgm) fd.append('bgm', M.bgm, M.bgm.name);
-    const { job } = await api(`/api/motion/${M.job.id}/render`, { method: 'POST', body: fd });
+    else fd.append('bgmId', pickAutomaticMusic()?.id || '');
+    const { job } = await api(`/api/motion/${id}/render`, { method: 'POST', body: fd });
     M.job = job;
     onJobChange(job, { keepRoute: true });
     renderExport();
@@ -614,16 +691,98 @@ async function applyCode() {
 
 function fitFrame(w, h) {
   const fr = $('#mFrame');
-  const sc = $('#mScreen');
-  const scale = sc.clientWidth / w || 0.3;
+  const { width, height } = $('#mScreen').getBoundingClientRect();
+  const scale = Math.min(width / w, height / h) || 0.3;
   fr.style.setProperty('--fw', `${w}px`);
   fr.style.setProperty('--fh', `${h}px`);
-  fr.style.transform = `scale(${scale})`;
+  fr.style.transform = `translate(-50%, -50%) scale(${scale})`;
   M.size = { w, h };
 }
 
 function post(msg) {
   $('#mFrame').contentWindow?.postMessage(msg, '*');
+}
+
+function pickAutomaticMusic() {
+  const jobId = M.job?.id;
+  if (M.autoBgm?.jobId === jobId) {
+    const current = libItem(M.autoBgm?.id);
+    if (current) return current;
+  }
+  const tracks = libItems('music');
+  const track = tracks[Math.floor(Math.random() * tracks.length)];
+  M.autoBgm = { jobId, id: track?.id };
+  return track;
+}
+
+function refreshPreviewMusic() {
+  const automatic = M.job?.html && !M.bgm ? pickAutomaticMusic() : null;
+  $('#mBgmHint').textContent = automatic ? `随机配乐 · ${automatic.name}` : M.bgm ? '预览和导出使用指定配乐' : '未指定时，从音乐库随机选一首';
+  const source = M.job?.html ? M.bgm || automatic?.url || null : null;
+  if (source === M.previewSource) return;
+
+  const audio = $('#mBgmAudio');
+  audio.pause();
+  if (audio.src.startsWith('blob:')) URL.revokeObjectURL(audio.src);
+  M.previewSource = source;
+  M.previewAudioBlocked = false;
+  if (source) audio.src = source instanceof File ? URL.createObjectURL(source) : source;
+  else audio.removeAttribute('src');
+  audio.load();
+  syncPreviewMusic();
+}
+
+function syncPreviewMusic(forceSeek = false) {
+  const audio = $('#mBgmAudio');
+  if (!M.previewSource) return;
+  if (Number.isFinite(audio.duration) && audio.duration > 0) {
+    const target = M.t % audio.duration;
+    if (forceSeek || Math.abs(audio.currentTime - target) > 0.2) audio.currentTime = target;
+  }
+  const fadeIn = Math.min(1, M.t / 0.4);
+  const fadeOut = Math.max(0, 1 - Math.max(0, M.t - Math.max(0, M.dur - 1.5)) / 1.5);
+  audio.volume = fadeIn * fadeOut;
+  if (!M.playing || $('#mFrame').hidden || $('#motionView').hidden) {
+    audio.pause();
+    return;
+  }
+  if (!audio.paused || M.previewAudioBlocked || audio.error) return;
+  const source = M.previewSource;
+  audio.play().catch((err) => {
+    if (err.name !== 'NotAllowedError' || source !== M.previewSource || !M.playing) return;
+    M.previewAudioBlocked = true;
+    pauseLivePreview();
+    toast('点击预览的播放按钮，即可播放配乐');
+  });
+}
+
+function updatePreviewButton() {
+  const button = $('#mPlay');
+  setIcon(button, M.playing ? 'pause' : 'play');
+  button.setAttribute('aria-label', M.playing ? '暂停' : '播放');
+}
+
+function pauseLivePreview() {
+  M.playing = false;
+  $('#mBgmAudio').pause();
+  post({ cmd: 'pause' });
+  updatePreviewButton();
+}
+
+export function pauseMotionPlayback() {
+  pauseLivePreview();
+  $('#mVideo').pause();
+  stopLibAudio();
+}
+
+function playLivePreview(restart = false) {
+  stopLibAudio();
+  M.previewAudioBlocked = false;
+  M.playing = true;
+  if (restart) M.t = 0;
+  post({ cmd: restart ? 'restart' : 'play' });
+  updatePreviewButton();
+  syncPreviewMusic(true);
 }
 
 function setPv(mode) {
@@ -637,15 +796,17 @@ function setPv(mode) {
   const v = $('#mVideo');
   v.hidden = !final;
   if (final) {
+    pauseLivePreview();
+    stopLibAudio();
     if (v.dataset.src !== M.job.final.url) {
       v.dataset.src = M.job.final.url;
       v.src = M.job.final.url;
     }
-    post({ cmd: 'pause' });
   } else {
     v.pause();
     post({ cmd: M.playing ? 'play' : 'pause' });
   }
+  refreshPreviewMusic();
   $('#mPvLabel').textContent = final ? '成品视频' : hasHtml ? '实时预览' : '样式预览';
 }
 
@@ -654,10 +815,11 @@ function initPlayer() {
   window.addEventListener('message', (e) => {
     if (e.source !== $('#mFrame').contentWindow) return;
     const d = e.data || {};
-    if (!d.__motion) return;
+    if (!d.__motion || $('#mFrame').hidden || $('#motionView').hidden) return;
     M.t = d.t;
     M.dur = d.duration;
-    M.playing = d.playing;
+    M.playing = d.playing && !M.previewAudioBlocked;
+    if (d.playing && !M.playing) post({ cmd: 'pause' });
     $('#mTime').textContent = `${d.t.toFixed(1)}s`;
     $('#mDurLabel').textContent = `${d.duration.toFixed(1)}s`;
     if (!M.seeking) {
@@ -665,16 +827,23 @@ function initPlayer() {
       s.value = Math.round((d.t / d.duration) * 1000);
       setRangeFill(s);
     }
-    setIcon($('#mPlay'), d.playing ? 'pause' : 'play');
+    updatePreviewButton();
+    syncPreviewMusic();
   });
-  $('#mPlay').addEventListener('click', () => post({ cmd: M.playing ? 'pause' : 'play' }));
-  $('#mRestart').addEventListener('click', () => post({ cmd: 'restart' }));
+  $('#mPlay').addEventListener('click', () => M.playing ? pauseLivePreview() : playLivePreview());
+  $('#mRestart').addEventListener('click', () => playLivePreview(true));
+  $('#mBgmAudio').addEventListener('loadedmetadata', () => syncPreviewMusic(true));
+  $('#mBgmAudio').addEventListener('error', () => {
+    if (M.previewSource && !$('#motionView').hidden) toast('配乐加载失败，可以换一首再预览', 'err');
+  });
   const s = $('#mSeek');
   s.addEventListener('input', () => {
     M.seeking = true;
     setRangeFill(s);
-    post({ cmd: 'pause' });
-    post({ cmd: 'seek', t: (s.value / 1000) * (M.dur || 10) });
+    pauseLivePreview();
+    M.t = (s.value / 1000) * (M.dur || 10);
+    post({ cmd: 'seek', t: M.t });
+    syncPreviewMusic(true);
   });
   s.addEventListener('change', () => (M.seeking = false));
   $('#mFrame').addEventListener('load', () => {
