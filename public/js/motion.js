@@ -559,7 +559,7 @@ function startPolling() {
           toast('MP4 导出完成', 'ok');
           setPv('final');
         }
-        onJobChange(job);
+        onJobChange(job, { keepRoute: true });
       }
     } catch {}
   }, 1000);
@@ -576,6 +576,7 @@ async function exportVideo() {
     if (M.bgm) fd.append('bgm', M.bgm, M.bgm.name);
     const { job } = await api(`/api/motion/${M.job.id}/render`, { method: 'POST', body: fd });
     M.job = job;
+    onJobChange(job, { keepRoute: true });
     renderExport();
     startPolling();
   } catch (e) {

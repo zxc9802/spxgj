@@ -1,6 +1,7 @@
 import { $, $$, api, toast, icon, hydrateIcons, confirmModal, esc, relTime } from './ui.js';
 import { initTalk, openTalkJob, talkCurrentId, setTalkFlow } from './talk.js';
 import { initMotion, openMotionJob, motionCurrentId } from './motion.js';
+import { WORK_PREFIX, rememberWork, forgetWork, hasWork, listWorks } from './work-history.js';
 
 let mode = 'talk'; // 'talk' 口播视频 | 'caption' 视频加花字 | 'motion' 文字动画
 let drawerKind = '';
@@ -18,9 +19,9 @@ async function main() {
   } catch (e) {
     toast(e.message, 'err', 8000);
   }
-  const onChange = (job) => {
-    if (job?.id) history.replaceState(null, '', `#${modeOfJob(job)}/${job.id}`);
-    else history.replaceState(null, '', `#${mode}`);
+  const onChange = (job, { keepRoute = false } = {}) => {
+    if (job?.id) rememberWork(job);
+    if (!keepRoute) history.replaceState(null, '', job?.id ? `#${modeOfJob(job)}/${job.id}` : `#${mode}`);
     refreshCount();
   };
   initTalk(cfg, { onChange, onFlow: (flow) => setMode(flow === 'import' ? 'caption' : 'talk') });
@@ -48,6 +49,12 @@ async function main() {
   $('#historyBtn').addEventListener('click', openDrawer);
   $('#drawerClose').addEventListener('click', closeDrawer);
   $('#drawerMask').addEventListener('click', closeDrawer);
+  window.addEventListener('storage', (e) => {
+    if (!e.key || e.key.startsWith(WORK_PREFIX)) refreshCount();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshCount();
+  });
   document.addEventListener('keydown', (e) => e.key === 'Escape' && closeDrawer());
   $('#drawerTabs').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-k]');
@@ -57,6 +64,7 @@ async function main() {
     renderDrawer();
   });
   refreshCount();
+  syncPendingWorks();
 
   if (cfg.keys && (!cfg.keys.h3 || !cfg.keys.fal)) toast('.env 里缺少 API Key，请检查 H3_API_KEY / FAL_KEY', 'err', 8000);
 }
@@ -92,16 +100,31 @@ function moveThumb() {
 
 /* ---------------- 作品抽屉 ---------------- */
 let jobsCache = [];
+let expiryTimer;
 
-async function refreshCount() {
-  try {
-    const { items } = await api('/api/jobs');
-    jobsCache = items;
-    const c = $('#historyCount');
-    c.hidden = !items.length;
-    c.textContent = String(items.length);
-    if ($('#drawer').classList.contains('is-open')) renderDrawer();
-  } catch {}
+function refreshCount() {
+  jobsCache = listWorks();
+  const c = $('#historyCount');
+  c.hidden = !jobsCache.length;
+  c.textContent = String(jobsCache.length);
+  clearTimeout(expiryTimer);
+  if (jobsCache.length) expiryTimer = setTimeout(refreshCount, Math.min(...jobsCache.map((j) => j.expiresAt)) - Date.now());
+  if ($('#drawer').classList.contains('is-open')) renderDrawer();
+}
+
+const PENDING = new Set(['preparing', 'submitting', 'generating', 'downloading', 'analyzing', 'composing', 'cutting', 'rendering']);
+let syncingWorks;
+function syncPendingWorks() {
+  if (syncingWorks) return;
+  const pending = jobsCache.filter((j) => PENDING.has(j.status));
+  if (!pending.length) return;
+  syncingWorks = Promise.allSettled(pending.map(async (j) => {
+    const { job } = await api(`/api/jobs/${j.id}`);
+    if (hasWork(j.id)) rememberWork(job);
+  })).finally(() => {
+    syncingWorks = undefined;
+    refreshCount();
+  });
 }
 
 function openDrawer() {
@@ -110,7 +133,7 @@ function openDrawer() {
   d.classList.add('is-open');
   d.setAttribute('aria-hidden', 'false');
   refreshCount();
-  renderDrawer();
+  syncPendingWorks();
 }
 function closeDrawer() {
   $('#drawerMask').hidden = true;
@@ -151,7 +174,7 @@ function renderDrawer() {
         <span class="job-thumb" ${thumb}>${j.thumb ? '' : icon({ talk: 'mic', caption: 'captions', motion: 'type' }[jm])}</span>
         <span class="job-main">
           <span class="job-title">${esc(j.title || '未命名')}</span>
-          <span class="job-meta"><span class="kind">${j.kind === 'talk' ? (j.imported ? '视频加花字' : '口播') : '文字动画'}</span><span class="status ${cls}">${st}</span><span>${relTime(j.createdAt)}</span></span>
+          <span class="job-meta"><span class="kind">${j.kind === 'talk' ? (j.imported ? '视频加花字' : '口播') : '文字动画'}</span><span class="status ${cls}">${st}</span><span>${relTime(j.savedAt)}</span></span>
         </span>
         <button class="icon-btn sm job-del" data-del="${j.id}" aria-label="删除">${icon('trash')}</button>
       </div>`;
@@ -174,6 +197,7 @@ function renderDrawer() {
       if (!ok) return;
       try {
         await api(`/api/jobs/${b.dataset.del}`, { method: 'DELETE' });
+        forgetWork(b.dataset.del);
         toast('已删除', 'ok');
         refreshCount();
       } catch (err) {

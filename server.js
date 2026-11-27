@@ -12,6 +12,7 @@ import { closeBrowser } from './lib/renderer.js';
 import { publicStyles } from './lib/presets.js';
 import { publicVoices } from './lib/voices.js';
 import { listLibrary, addToLibrary, removeFromLibrary } from './lib/library.js';
+import { cloudLibrary, sendCloudAsset } from './lib/library-cos.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -31,8 +32,6 @@ app.use(
   express.static(path.join(config.publicDir, 'fonts'), { maxAge: '365d', immutable: true })
 );
 app.use('/files/outputs', express.static(dirs.outputs, { maxAge: 0 }));
-app.use('/files/library', express.static(dirs.library, { maxAge: 0 }));
-app.use(express.static(config.publicDir, { maxAge: 0 }));
 
 const wrap = (fn) => (req, res) =>
   Promise.resolve(fn(req, res)).catch((e) => {
@@ -40,19 +39,11 @@ const wrap = (fn) => (req, res) =>
     if (!res.headersSent) res.status(e.status && e.status < 600 ? e.status : 400).json({ error: e.message || String(e) });
   });
 
+if (cloudLibrary) app.get('/files/library/:file', wrap(sendCloudAsset));
+else app.use('/files/library', express.static(dirs.library, { maxAge: 0 }));
+app.use(express.static(config.publicDir, { maxAge: 0 }));
+
 const publicJob = (j) => (j?.kind === 'motion' ? motion.publicMotion(j) : j);
-const summary = (j) => ({
-  id: j.id,
-  kind: j.kind,
-  title: j.title,
-  status: j.status,
-  createdAt: j.createdAt,
-  updatedAt: j.updatedAt,
-  thumb: j.kind === 'talk' ? j.video?.thumb : j.thumb,
-  final: j.final?.url || '',
-  progress: j.progress,
-  imported: !!j.imported,
-});
 
 /* ---------------- 基础信息 ---------------- */
 app.get('/api/config', (req, res) => {
@@ -76,10 +67,6 @@ app.get(
 );
 
 /* ---------------- 任务列表 ---------------- */
-app.get('/api/jobs', (req, res) => {
-  res.json({ items: store.list(req.query.kind).map(summary) });
-});
-
 app.get('/api/jobs/:id', (req, res) => {
   const j = store.get(req.params.id);
   if (!j) return res.status(404).json({ error: '任务不存在' });
@@ -100,22 +87,22 @@ app.delete(
 );
 
 /* ---------------- 素材库（音乐 / 人物 / 声音 / 场景） ---------------- */
-app.get('/api/library', (req, res) => {
-  res.json({ items: listLibrary(req.query.kind) });
-});
+app.get('/api/library', wrap(async (req, res) => {
+  res.json({ items: await listLibrary(req.query.kind) });
+}));
 
 app.post(
   '/api/library',
   upload.single('file'),
   wrap(async (req, res) => {
-    res.json(addToLibrary(req.body?.kind, req.file, req.body?.name));
+    res.json(await addToLibrary(req.body?.kind, req.file, req.body?.name));
   })
 );
 
 app.delete(
   '/api/library/:id',
   wrap(async (req, res) => {
-    removeFromLibrary(req.params.id);
+    await removeFromLibrary(req.params.id);
     res.json({ ok: true });
   })
 );

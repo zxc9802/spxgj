@@ -26,6 +26,12 @@ npm start
 | `GEMINI_MODEL` / `DEEPSEEK_MODEL` | 默认 `google/gemini-3.8-flash`、`deepseek/deepseek-v4.1-flash` |
 | `CHROME_PATH` | Chrome 可执行文件路径 |
 | `OUTBOUND_PROXY` | 可选。直连访问不了 H3 时，填代理地址（如 `http://127.0.0.1:7890`） |
+| `COS_BUCKET` / `COS_REGION` | 腾讯云 COS 存储桶全名和地域，新加坡填写 `ap-singapore` |
+| `COS_SECRET_ID` / `COS_SECRET_KEY` | 服务端 COS 密钥 |
+
+四项 COS 配置齐全时，人物、场景、声音和音乐素材及其元数据保存在私有 COS 的 `spxgj/library/` 下。已有的本地素材会在首次访问素材库时上传到 COS，本地原文件保留作为备份。未配置 COS 的本地安装沿用本地素材库。浏览器通过应用服务读取素材。
+
+「我的作品」按浏览器保存，成片记录从导出完成起保留 10 天。浏览器重新访问时会清理到期记录。渲染、编辑和下载继续使用服务端 `data/` 中的任务文件。
 
 ## 口播视频流程
 
@@ -100,7 +106,9 @@ lib/renderer.js        Puppeteer：花字透明图层、动画逐帧截图
 lib/prompts.js         所有提示词
 lib/scriptcheck.js     成片台词校对：听写与文案对齐、找多出的话、字幕定时、剪辑时间换算
 lib/voices.js          按声音记录实测语速（data/voices.json）
-lib/library.js         素材库 / 音乐库：人物、声音、场景、音乐（data/library/ + data/library.json）
+lib/library.js         素材库和本地素材迁移
+lib/library-cos.js     COS 对象存取
+public/js/work-history.js  浏览器作品记录和 10 天保留期
 public/                前端页面
 data/                  任务记录、上传素材、生成的视频（自动创建）
 ```

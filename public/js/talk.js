@@ -1081,6 +1081,7 @@ function stopPolling() {
 
 function applyJob(job) {
   const prev = S.prevStatus;
+  const finalAt = S.job?.final?.at;
   S.job = job;
   S.prevStatus = job.status;
 
@@ -1126,6 +1127,7 @@ function applyJob(job) {
       else toast('剪好了，字幕时间已同步调整', 'ok');
     }
   }
+  if (prev && (prev !== job.status || finalAt !== job.final?.at)) onJobChange(job, { keepRoute: true });
 }
 
 function setView(v) {
