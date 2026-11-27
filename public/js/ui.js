@@ -38,11 +38,14 @@ const ICONS = {
   shield: P('<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>'),
   inbox: P('<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>'),
   scan: P('<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>'),
+  captions: P('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M7 15h4"/><path d="M15 15h2"/><path d="M7 11h2"/><path d="M13 11h4"/>'),
   external: P('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
   user: P('<circle cx="12" cy="8" r="4.2"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>'),
   mountain: P('<path d="m3 20 6.5-10 4 6 2.5-3.5L21 20z"/><circle cx="16.5" cy="6.5" r="2"/>'),
   walk: P('<circle cx="13" cy="4" r="2"/><path d="m9 21 2.5-6.5L14 17v4"/><path d="M7.5 11.5 10 8l3.5 1.5 2 3.5 2.5 1"/><path d="m11.5 14.5.8-4.5"/>'),
   chair: P('<path d="M7 3v9h10V3"/><path d="M5 12h14v3H5z"/><path d="M6 15v6"/><path d="M18 15v6"/>'),
+  bookmark: P('<path d="M19 21 12 17 5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>'),
+  library: P('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M2 10h20"/>'),
   scissors: P('<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>'),
 };
 
@@ -256,4 +259,23 @@ export function downloadName(prefix) {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
   return `${prefix}_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.mp4`;
+}
+
+/** 带上传进度的表单提交（大视频文件用）；onProgress(0~1) */
+export function uploadForm(path, fd, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', path);
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    x.onload = () => {
+      let data = null;
+      try {
+        data = x.responseText ? JSON.parse(x.responseText) : null;
+      } catch {}
+      if (x.status >= 200 && x.status < 300) resolve(data);
+      else reject(new Error(data?.error || `请求失败（${x.status}）`));
+    };
+    x.onerror = () => reject(new Error('无法连接本地服务，请确认 npm start 正在运行'));
+    x.send(fd);
+  });
 }

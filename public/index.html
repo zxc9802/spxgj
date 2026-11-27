@@ -32,6 +32,9 @@
       <button role="tab" class="mode-btn is-active" data-mode="talk" aria-selected="true">
         <i data-icon="mic"></i><span>口播视频</span>
       </button>
+      <button role="tab" class="mode-btn" data-mode="caption" aria-selected="false">
+        <i data-icon="captions"></i><span>视频加花字</span>
+      </button>
       <button role="tab" class="mode-btn" data-mode="motion" aria-selected="false">
         <i data-icon="type"></i><span>文字动画</span>
       </button>
@@ -49,9 +52,9 @@
     <section class="col-main">
       <div class="page-head">
         <div>
-          <p class="eyebrow">MiniMax H3 · 全能参考生视频</p>
-          <h1>一段文案，生成会说话的口播视频</h1>
-          <p class="lede">上传人物照片、声音和动作参考，AI 生成口播；再由 Gemini 读完视频，自动写好封面大字、标题花字和字幕。</p>
+          <p class="eyebrow" id="talkEyebrow">MiniMax H3 · 全能参考生视频</p>
+          <h1 id="talkTitle">一段文案，生成会说话的口播视频</h1>
+          <p class="lede" id="talkLede">上传人物照片、声音和动作参考，AI 生成口播；再由 Gemini 读完视频，自动写好封面大字、标题花字和字幕。</p>
         </div>
         <ol class="stepper" id="talkStepper">
           <li data-step="form" class="is-active"><span>1</span>素材</li>
@@ -61,7 +64,7 @@
       </div>
 
       <!-- ---------- 步骤 1：素材 ---------- -->
-      <div class="stage" data-stage="form">
+      <div class="stage" data-stage="form" data-flow="talk">
         <article class="card">
           <header class="card-head">
             <span class="card-no">01</span>
@@ -108,7 +111,7 @@
             <span class="pill-count" id="assetCount">0 / 12</span>
           </header>
 
-          <div class="drops drops-4">
+          <div class="drops">
             <label class="drop" data-kind="images" data-role="person">
               <input type="file" accept="image/*" multiple hidden />
               <span class="drop-ic"><i data-icon="user"></i></span>
@@ -127,12 +130,19 @@
               <span class="drop-t">场景</span>
               <span class="drop-d">口播的背景<br />海边、客厅、门店…</span>
             </label>
-            <label class="drop" data-kind="images" data-role="product">
-              <input type="file" accept="image/*" multiple hidden />
-              <span class="drop-ic"><i data-icon="image"></i></span>
-              <span class="drop-t">产品 · 其他</span>
-              <span class="drop-d">可选<br />要出镜的产品等</span>
-            </label>
+          </div>
+
+          <div class="lib" id="talkLib">
+            <div class="lib-head">
+              <span class="lib-title"><i data-icon="library"></i>素材库</span>
+              <div class="seg seg-xs" id="talkLibSeg" role="tablist" aria-label="素材库分类">
+                <button data-v="person" class="is-on">人物<em></em></button>
+                <button data-v="voice">声音<em></em></button>
+                <button data-v="scene">场景<em></em></button>
+              </div>
+              <span class="lib-sub">点一下加入本次素材</span>
+            </div>
+            <div class="tlib" id="talkLibList"></div>
           </div>
 
           <div class="assets" id="assetList" hidden></div>
@@ -218,10 +228,83 @@
             <i data-icon="sparkles"></i>
             <span>生成口播视频</span>
           </button>
-          <label class="import-link">
-            <input type="file" accept="video/*" hidden id="importInput" />
-            <i data-icon="upload"></i>已有视频？跳过生成，直接加花字
+          <a class="import-link" href="#caption">
+            <i data-icon="upload"></i>已有做好的视频？直接加花字
+          </a>
+        </div>
+      </div>
+
+      <!-- ---------- 视频加花字 · 步骤 1：上传 ---------- -->
+      <div class="stage" data-stage="form" data-flow="import" hidden>
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">01</span>
+            <div>
+              <h2>上传视频</h2>
+              <p>手机拍的、剪辑好的成片都可以</p>
+            </div>
+          </header>
+          <label class="drop drop-video" id="impDrop">
+            <input type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" hidden id="impInput" />
+            <span class="drop-ic"><i data-icon="upload"></i></span>
+            <span class="drop-t">点击选择，或把视频拖到这里</span>
+            <span class="drop-d" id="impLimit">MP4 / MOV 等常见格式 · 最长 2 分钟 · 不超过 500 MB</span>
           </label>
+          <div class="vfile" id="impFile" hidden>
+            <div class="vfile-thumb" id="impThumb"><i data-icon="video"></i></div>
+            <div class="vfile-main">
+              <span class="vfile-name" id="impName"></span>
+              <span class="vfile-meta" id="impMeta"></span>
+            </div>
+            <label class="btn btn-ghost btn-sm">
+              <input type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" hidden id="impReplace" />
+              <i data-icon="rotate"></i>更换
+            </label>
+            <button class="icon-btn sm" id="impRemove" type="button" aria-label="移除视频"><i data-icon="x"></i></button>
+          </div>
+        </article>
+
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">02</span>
+            <div>
+              <h2>选一套花字模板</h2>
+              <p>预览里直接看效果，做完后也能随时换</p>
+            </div>
+          </header>
+          <div class="tpl-grid" id="impTplGrid"></div>
+        </article>
+
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">03</span>
+            <div>
+              <h2>花字与字幕</h2>
+              <p>AI 看完视频自动写，写完都能改</p>
+            </div>
+            <div class="seg seg-sm" id="impLangSeg" role="radiogroup" aria-label="视频语言">
+              <button data-v="zh" class="is-on">普通话</button>
+              <button data-v="yue">粤语</button>
+              <button data-v="en">English</button>
+              <button data-v="ms">Melayu</button>
+            </div>
+          </header>
+          <div class="field">
+            <label class="switch"><input type="checkbox" id="impAI" checked /><span class="sw"></span>让 AI 看视频，自动写封面大字、标题和字幕</label>
+            <p class="hint" id="impAIHint">Gemini 会看画面、听台词；视频里没人说话也能根据画面写花字</p>
+          </div>
+          <div class="field">
+            <label class="label" for="impScript">视频里说的话 <em>可选</em></label>
+            <textarea id="impScript" rows="4" maxlength="3000" placeholder="有原文案就贴进来：字幕会逐字使用你的文案，AI 只负责对上时间；不填则由 AI 听写"></textarea>
+            <div class="field-foot"><span id="impCount">0 字</span></div>
+          </div>
+        </article>
+
+        <div class="cta-bar">
+          <button class="btn btn-primary btn-xl" id="impSubmit">
+            <i data-icon="sparkles"></i>
+            <span>开始加花字</span>
+          </button>
         </div>
       </div>
 
@@ -352,8 +435,8 @@
               <div class="aurora"></div>
               <div class="empty-inner">
                 <div class="empty-ic"><i data-icon="mic"></i></div>
-                <p class="empty-t">你的口播视频会出现在这里</p>
-                <p class="empty-d">生成完成后，花字会实时叠加预览</p>
+                <p class="empty-t" id="talkEmptyT">你的口播视频会出现在这里</p>
+                <p class="empty-d" id="talkEmptyD">生成完成后，花字会实时叠加预览</p>
               </div>
               <div class="empty-sample fz-stage" id="talkSample"></div>
             </div>
@@ -457,9 +540,17 @@
           <label class="bgm-drop" id="bgmDrop">
             <input type="file" accept="audio/*,.m4a,.aac,.wav,.mp3" hidden id="bgmInput" />
             <span class="drop-ic sm"><i data-icon="music"></i></span>
-            <span class="bgm-text" id="bgmText">选择一段音乐，循环铺满并在结尾淡出</span>
-            <button class="icon-btn sm" id="bgmClear" hidden aria-label="移除音乐"><i data-icon="x"></i></button>
+            <span class="bgm-text" id="bgmText">上传一段音乐，循环铺满并在结尾淡出</span>
+            <button class="lib-save" id="bgmSave" type="button" hidden><i data-icon="bookmark"></i><span>存入音乐库</span></button>
+            <button class="icon-btn sm" id="bgmClear" type="button" hidden aria-label="移除音乐"><i data-icon="x"></i></button>
           </label>
+          <div class="lib lib-music">
+            <div class="lib-head">
+              <span class="lib-title"><i data-icon="library"></i>音乐库</span>
+              <span class="lib-sub">点一下直接使用，再点取消</span>
+            </div>
+            <div class="mlib" id="musicLib"></div>
+          </div>
         </div>
       </article>
 
@@ -589,6 +680,7 @@
     <div class="tabs tabs-sm" id="drawerTabs">
       <button data-k="" class="is-on">全部</button>
       <button data-k="talk">口播视频</button>
+      <button data-k="caption">视频加花字</button>
       <button data-k="motion">文字动画</button>
     </div>
     <div class="drawer-list" id="drawerList"></div>

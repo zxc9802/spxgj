@@ -11,6 +11,7 @@ import * as motion from './lib/motion.js';
 import { closeBrowser } from './lib/renderer.js';
 import { publicStyles } from './lib/presets.js';
 import { publicVoices } from './lib/voices.js';
+import { listLibrary, addToLibrary, removeFromLibrary } from './lib/library.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -30,6 +31,7 @@ app.use(
   express.static(path.join(config.publicDir, 'fonts'), { maxAge: '365d', immutable: true })
 );
 app.use('/files/outputs', express.static(dirs.outputs, { maxAge: 0 }));
+app.use('/files/library', express.static(dirs.library, { maxAge: 0 }));
 app.use(express.static(config.publicDir, { maxAge: 0 }));
 
 const wrap = (fn) => (req, res) =>
@@ -61,6 +63,7 @@ app.get('/api/config', (req, res) => {
     langs: Object.fromEntries(Object.entries(LANGS).map(([k, v]) => [k, { name: v.name, unit: v.unit, rate: v.rate }])),
     motion: { themes: MOTION_THEMES, ratios: MOTION_RATIOS, pace: MOTION_PACE },
     talkStyles: publicStyles(),
+    importMaxSeconds: talk.IMPORT_MAX_SECONDS,
   });
 });
 
@@ -92,6 +95,27 @@ app.delete(
     if (j.kind === 'talk') talk.removeTalkFiles(j.id);
     else motion.removeMotionFiles(j.id);
     store.remove(j.id);
+    res.json({ ok: true });
+  })
+);
+
+/* ---------------- 素材库（音乐 / 人物 / 声音 / 场景） ---------------- */
+app.get('/api/library', (req, res) => {
+  res.json({ items: listLibrary(req.query.kind) });
+});
+
+app.post(
+  '/api/library',
+  upload.single('file'),
+  wrap(async (req, res) => {
+    res.json(addToLibrary(req.body?.kind, req.file, req.body?.name));
+  })
+);
+
+app.delete(
+  '/api/library/:id',
+  wrap(async (req, res) => {
+    removeFromLibrary(req.params.id);
     res.json({ ok: true });
   })
 );

@@ -1,12 +1,14 @@
 import {
   $, $$, api, toast, icon, hydrateIcons, setIcon, confirmModal, esc, fmtClock, fmtMMSS, fmtEta,
-  debounce, ls, setRangeFill, bindSeg, mediaDuration, downloadName,
+  debounce, ls, setRangeFill, bindSeg, mediaDuration, downloadName, uploadForm,
 } from './ui.js';
 import { TEMPLATES, getTemplate, slotsOf, renderLayer, renderSubtitle, visibleLength, coverSeconds } from '/shared/templates.js';
 import { langOf, countUnits, estimateSpeechSeconds, durationFor, SPARE_WARN } from '/shared/speech.js';
+import { loadLibrary, onLibrary, libItems, libItem, saveToLibrary, deleteFromLibrary, libFile } from './library.js';
 
 const MAX = { images: 9, audios: 3, total: 12 };
-const ROLE_OPTS = [['person', '人物 · 主讲'], ['scene', '场景'], ['product', '产品'], ['style', '风格参考']];
+const ROLE_OPTS = [['person', '人物 · 主讲'], ['scene', '场景'], ['style', '风格参考']];
+const LIB_LABEL = { person: '人物', voice: '声音', scene: '场景' };
 const AUDIO_OPTS = [['voice', '克隆音色'], ['dialogue', '直接用对白'], ['bgm', '背景音乐']];
 const TAG = { images: 'Picture', audios: 'Audio' };
 const ACTIVE = new Set(['preparing', 'submitting', 'generating', 'downloading', 'analyzing', 'composing', 'cutting']);
@@ -14,6 +16,7 @@ const PRE_VIDEO = new Set(['preparing', 'submitting', 'generating', 'downloading
 
 let cfg = null;
 let onJobChange = () => {};
+let onFlowChange = () => {};
 
 const S = {
   assets: [],
@@ -34,6 +37,13 @@ const S = {
   tick: null,
   prevStatus: '',
   voices: {},
+  // 「口播视频」和「视频加花字」共用这一套进度页 / 编辑器 / 预览
+  flow: 'talk', // 'talk' | 'import'
+  saved: { talk: null, import: null }, // 切换标签时记住各自打开的任务
+  flowTok: 0,
+  imp: { file: null, url: '', meta: null, poster: '', templateId: 'A', lang: 'zh', ai: true },
+  libTab: 'person',
+  saving: new Set(), // 正在存入素材库的素材 id
 };
 
 let audioEl = null;
@@ -43,9 +53,10 @@ let uid = 0;
 /* 初始化                                                              */
 /* ================================================================== */
 
-export function initTalk(config, { onChange } = {}) {
+export function initTalk(config, { onChange, onFlow } = {}) {
   cfg = config;
   onJobChange = onChange || onJobChange;
+  onFlowChange = onFlow || onFlowChange;
 
   // 草稿恢复
   const draft = ls.get('talkDraft', {});
@@ -93,7 +104,7 @@ export function initTalk(config, { onChange } = {}) {
   });
 
   // 上传
-  $$('.drop').forEach((drop) => {
+  $$('.drop[data-kind]').forEach((drop) => {
     const kind = drop.dataset.kind;
     const input = drop.querySelector('input');
     const role = drop.dataset.role;
@@ -131,11 +142,7 @@ export function initTalk(config, { onChange } = {}) {
   });
 
   $('#talkSubmit').addEventListener('click', submit);
-  $('#importInput').addEventListener('change', (e) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (f) importVideo(f);
-  });
+  initImport();
 
   // 进度
   $('#progBack').addEventListener('click', () => {
@@ -183,6 +190,7 @@ export function initTalk(config, { onChange } = {}) {
   $('#newTalkBtn').addEventListener('click', () => {
     S.job = null;
     stopPolling();
+    if (S.flow === 'import') clearImportFile(true);
     setView('form');
     resetPreview();
     onJobChange(null);
@@ -199,6 +207,7 @@ export function initTalk(config, { onChange } = {}) {
   // 台词校对
   $('#checkCard').addEventListener('click', onCheckClick);
 
+  initLibraryUI();
   initPlayer();
   onScript();
   setScreenRatio(S.ratio);
@@ -330,7 +339,8 @@ function usedCount() {
   return S.assets.filter((a) => a.kind === 'images' || a.kind === 'audios').length;
 }
 
-async function addFiles(kind, files, role) {
+/** lib：从素材库选来的素材，记下 { id, kind }；返回加进来的个数 */
+function addFiles(kind, files, role, lib = null) {
   const accept = { images: /^image\//, audios: /^audio\// };
   let added = 0;
   for (const file of files) {
@@ -353,9 +363,10 @@ async function addFiles(kind, files, role) {
       kind,
       file,
       url: URL.createObjectURL(file),
-      role: kind === 'images' ? role || (S.assets.some((x) => x.kind === 'images' && x.role === 'person') ? 'product' : 'person') : undefined,
+      role: kind === 'images' ? role || (S.assets.some((x) => x.kind === 'images' && x.role === 'person') ? 'scene' : 'person') : undefined,
       mode: kind === 'audios' ? 'voice' : undefined,
       duration: 0,
+      lib,
     };
     S.assets.push(a);
     added++;
@@ -375,8 +386,10 @@ async function addFiles(kind, files, role) {
   }
   if (added) {
     renderAssets();
+    renderLib();
     onScript();
   }
+  return added;
 }
 
 async function hashFile(file) {
@@ -395,6 +408,7 @@ function removeAsset(id) {
   S.assets.splice(i, 1);
   if (audioEl?.dataset.id === String(id)) stopAudio();
   renderAssets();
+  renderLib();
   onScript();
 }
 
@@ -424,11 +438,144 @@ function assetHTML(a, n) {
     ${media}
     <span class="asset-tag">${tag}</span>
     <button class="asset-x" data-x="${a.id}" aria-label="移除">${icon('x')}</button>
-    <div class="asset-meta"><span class="asset-name" title="${esc(a.file.name)}">${esc(a.file.name)}</span>${select}</div>
+    <div class="asset-meta"><span class="asset-name" title="${esc(a.file.name)}">${esc(a.file.name)}</span>${select}${saveBtnHTML(a)}</div>
   </div>`;
 }
 
+/* ---------------- 素材库（人物 / 声音 / 场景） ---------------- */
+
+function initLibraryUI() {
+  bindSeg($('#talkLibSeg'), (v) => {
+    S.libTab = v;
+    renderLib();
+  });
+  $('#talkLibList').addEventListener('click', onLibClick);
+  onLibrary(() => {
+    renderLib();
+    renderAssets();
+  });
+  renderLib();
+  loadLibrary().catch(() => {});
+}
+
+/** 这个素材存进素材库算哪一类；风格参考图、背景音乐不进素材库 */
+function libKindOf(a) {
+  if (a.kind === 'images') return a.role === 'person' || a.role === 'scene' ? a.role : '';
+  return a.mode === 'bgm' ? '' : 'voice';
+}
+const isSaved = (a) => !!a.lib && a.lib.kind === libKindOf(a) && !!libItem(a.lib.id);
+
+function saveBtnHTML(a) {
+  const k = libKindOf(a);
+  if (!k) return '';
+  if (isSaved(a)) return `<button class="lib-save is-saved" type="button" aria-disabled="true">${icon('check')}<span>已在素材库</span></button>`;
+  if (S.saving.has(a.id)) return `<button class="lib-save" type="button" aria-disabled="true">${icon('loader')}<span>保存中…</span></button>`;
+  return `<button class="lib-save" type="button" data-save="${a.id}">${icon('bookmark')}<span>存入素材库</span></button>`;
+}
+
+async function saveAsset(id) {
+  const a = S.assets.find((x) => x.id === id);
+  const kind = a && libKindOf(a);
+  if (!kind || isSaved(a) || S.saving.has(id)) return;
+  S.saving.add(id);
+  renderAssets();
+  try {
+    const { item, existed } = await saveToLibrary(kind, a.file);
+    a.lib = { id: item.id, kind };
+    toast(existed ? `素材库里已经有这个${LIB_LABEL[kind]}了` : `已存入素材库 · ${LIB_LABEL[kind]}，下次可直接选用`, 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    S.saving.delete(id);
+    renderAssets();
+    renderLib();
+  }
+}
+
+function renderLib() {
+  for (const b of $$('#talkLibSeg button[data-v]')) {
+    const n = libItems(b.dataset.v).length;
+    b.querySelector('em').textContent = n ? ` ${n}` : '';
+  }
+  const kind = S.libTab;
+  const list = libItems(kind);
+  const box = $('#talkLibList');
+  if (!list.length) {
+    box.innerHTML = `<p class="lib-empty">还没有保存的${LIB_LABEL[kind]}。上传后点素材下方的「存入素材库」，下次直接选用。</p>`;
+    return;
+  }
+  const inUse = new Set(S.assets.filter((a) => a.lib).map((a) => a.lib.id));
+  const playing = audioEl?.dataset.lib;
+  box.innerHTML = list
+    .map((it) => {
+      const on = inUse.has(it.id);
+      const media =
+        kind === 'voice'
+          ? `<span class="tlib-media is-audio">${icon('mic')}</span>`
+          : `<span class="tlib-media"><img src="${it.url}" alt="" loading="lazy" /></span>`;
+      const play =
+        kind === 'voice'
+          ? `<button class="tlib-play" data-act="play" type="button" aria-label="试听">${icon(playing === it.id ? 'pause' : 'play')}</button>`
+          : '';
+      return `<div class="tlib-item ${on ? 'is-on' : ''}" data-id="${it.id}">
+        <button class="tlib-pick" data-act="pick" type="button" title="${on ? '已加入本次素材，再点一下移除' : '加入本次素材'}">
+          ${media}<span class="tlib-check">${icon('check')}</span>
+          <span class="tlib-name">${esc(it.name)}</span>
+        </button>
+        ${play}
+        <button class="tlib-x" data-act="del" type="button" aria-label="从素材库删除">${icon('x')}</button>
+      </div>`;
+    })
+    .join('');
+}
+
+async function onLibClick(e) {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const it = libItem(b.closest('.tlib-item')?.dataset.id);
+  if (!it) return;
+  const act = b.dataset.act;
+  if (act === 'play') return toggleLibPlay(it);
+  if (act === 'del') {
+    if (!(await confirmModal('从素材库删除', `删除${LIB_LABEL[it.kind]}「${it.name}」？已经加入本次的素材不受影响。`, '删除'))) return;
+    if (audioEl?.dataset.lib === it.id) stopAudio();
+    try {
+      await deleteFromLibrary(it.id);
+      toast('已从素材库删除', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+    return;
+  }
+  // 已经加入本次素材：再点一下移除
+  const used = S.assets.find((a) => a.lib?.id === it.id);
+  if (used) return removeAsset(used.id);
+  try {
+    const file = await libFile(it);
+    if (it.kind === 'voice') addFiles('audios', [file], undefined, { id: it.id, kind: it.kind });
+    else addFiles('images', [file], it.kind, { id: it.id, kind: it.kind });
+  } catch (err) {
+    toast(err.message, 'err');
+  }
+}
+
+function toggleLibPlay(it) {
+  if (audioEl?.dataset.lib === it.id) return stopAudio();
+  stopAudio();
+  audioEl = new Audio(it.url);
+  audioEl.dataset.lib = it.id;
+  audioEl.onended = stopAudio;
+  audioEl.play().catch(() => stopAudio());
+  renderLib();
+}
+
 function bindAssetEvents(list) {
+  list.querySelectorAll('[data-save]').forEach((b) =>
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      saveAsset(+b.dataset.save);
+    })
+  );
   list.querySelectorAll('[data-x]').forEach((b) =>
     b.addEventListener('click', (e) => {
       e.preventDefault();
@@ -446,6 +593,7 @@ function bindAssetEvents(list) {
         a.mode = sel.value;
         onScript();
       }
+      renderAssets(); // 用途变了，「存入素材库」存到哪一类也跟着变
     })
   );
   list.querySelectorAll('[data-play]').forEach((b) =>
@@ -476,12 +624,14 @@ function renderAssets() {
 
 function stopAudio() {
   if (!audioEl) return;
+  const fromLib = audioEl.dataset.lib;
   audioEl.pause();
   $$('.asset.is-playing').forEach((x) => {
     x.classList.remove('is-playing');
     setIcon(x.querySelector('.asset-play'), 'play');
   });
   audioEl = null;
+  if (fromLib) renderLib();
 }
 
 function togglePlay(id) {
@@ -596,18 +746,288 @@ async function submit() {
   }
 }
 
-async function importVideo(file) {
+/* ================================================================== */
+/* 视频加花字：上传已有视频，套花字模板                                  */
+/* ================================================================== */
+
+const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv|avi|3gp|flv|wmv|mpe?g|ts|mts)$/i;
+const IMPORT_MAX_BYTES = 500 * 1024 * 1024;
+const importMaxSec = () => cfg?.importMaxSeconds || 120;
+const fmtLen = (sec) => (sec % 60 ? `${sec} 秒` : `${sec / 60} 分钟`);
+const fmtSize = (b) => `${(b / 1048576).toFixed(b >= 100 * 1048576 ? 0 : 1)} MB`;
+
+const FLOW_TEXT = {
+  talk: null, // 初始化时从页面读取
+  import: {
+    eyebrow: 'Gemini 读视频 · 一键套花字',
+    title: '上传做好的视频，一键加上花字',
+    lede: '手机拍的、剪辑好的成片都可以。AI 看完视频写好封面大字、标题和字幕，挑一套模板，导出带花字的 MP4。',
+    steps: ['上传', '处理', '花字'],
+    emptyT: '你的视频会出现在这里',
+    emptyD: '选好视频后，可以直接预览每套花字的效果',
+    emptyIcon: 'captions',
+  },
+};
+
+function initImport() {
+  FLOW_TEXT.talk = {
+    eyebrow: $('#talkEyebrow').textContent,
+    title: $('#talkTitle').textContent,
+    lede: $('#talkLede').textContent,
+    steps: $$('#talkStepper li').map((li) => li.lastChild.nodeValue),
+    emptyT: $('#talkEmptyT').textContent,
+    emptyD: $('#talkEmptyD').textContent,
+    emptyIcon: 'mic',
+  };
+  const prefs = ls.get('importPrefs', {});
+  const hasAI = !!cfg?.keys?.fal;
+  S.imp.templateId = getTemplate(prefs.templateId).id;
+  S.imp.lang = prefs.lang || 'zh';
+  S.imp.ai = hasAI && prefs.ai !== false;
+
+  $('#impLimit').textContent = `MP4 / MOV 等常见格式 · 最长 ${fmtLen(importMaxSec())} · 不超过 500 MB`;
+  const drop = $('#impDrop');
+  for (const input of [$('#impInput'), $('#impReplace')]) {
+    input.addEventListener('change', () => {
+      const f = input.files?.[0];
+      input.value = '';
+      if (f) pickImportFile(f);
+    });
+  }
+  drop.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    drop.classList.add('is-over');
+  });
+  drop.addEventListener('dragleave', () => drop.classList.remove('is-over'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('is-over');
+    const f = e.dataTransfer?.files?.[0];
+    if (f) pickImportFile(f);
+  });
+  $('#impRemove').addEventListener('click', () => clearImportFile());
+
+  bindSeg($('#impLangSeg'), (v) => {
+    S.imp.lang = v;
+    saveImportPrefs();
+    onImportScript();
+  })(S.imp.lang, true);
+  const ai = $('#impAI');
+  ai.checked = S.imp.ai;
+  ai.disabled = !hasAI;
+  ai.addEventListener('change', () => {
+    S.imp.ai = ai.checked;
+    saveImportPrefs();
+    renderImportAIHint();
+  });
+  $('#impScript').addEventListener('input', onImportScript);
+  $('#impSubmit').addEventListener('click', submitImport);
+  renderImportAIHint();
+  renderImportFile();
+  renderImportTemplates();
+}
+
+function saveImportPrefs() {
+  ls.set('importPrefs', { templateId: S.imp.templateId, lang: S.imp.lang, ai: S.imp.ai });
+}
+
+function onImportScript() {
+  const text = $('#impScript').value;
+  const word = langOf(S.imp.lang).unit === 'word';
+  const n = word ? countUnits(text, S.imp.lang) : [...text.replace(/\s/g, '')].length;
+  $('#impCount').textContent = `${n} ${word ? '词' : '字'}`;
+}
+
+function renderImportAIHint() {
+  const h = $('#impAIHint');
+  const hasAI = !!cfg?.keys?.fal;
+  if (!hasAI) h.textContent = '.env 里没有配置 FAL_KEY，AI 暂时用不了：花字需要手动填写；填了下面的文案，会按字数把字幕铺满全片';
+  else if (S.imp.ai) h.textContent = 'Gemini 会看画面、听台词；视频里没人说话，也会根据画面写花字';
+  else h.textContent = '不用 AI：花字手动填写；填了下面的文案，会按字数把字幕铺满全片，再微调时间';
+  h.classList.toggle('is-warn', !hasAI);
+}
+
+async function pickImportFile(file) {
+  if (!/^video\//.test(file.type) && !VIDEO_EXT.test(file.name)) return toast(`「${file.name}」不是视频文件`, 'err');
+  if (file.size > IMPORT_MAX_BYTES) return toast(`这个视频有 ${fmtSize(file.size)}，超过 500 MB 上限`, 'err', 6000);
+  clearImportFile(true);
+  const url = URL.createObjectURL(file);
+  Object.assign(S.imp, { file, url, meta: null, poster: '' });
+  S.pv = 'body';
+  renderImportFile();
+  updatePreviewChrome();
+
+  const meta = await mediaDuration(url, 'video');
+  if (S.imp.url !== url) return;
+  S.imp.meta = meta;
+  const max = importMaxSec();
+  if (meta.duration > max + 0.5) toast(`这个视频有 ${fmtClock(meta.duration)}，超过 ${fmtLen(max)} 上限，请先剪短`, 'err', 6000);
+  renderImportFile();
+  updatePreviewChrome();
+
+  const poster = await grabFrame(url, meta.duration);
+  if (S.imp.url !== url) return;
+  S.imp.poster = poster;
+  renderImportFile();
+  renderImportTemplates();
+}
+
+/** silent：只清状态，不刷新界面（马上会换成别的视频或别的视图） */
+function clearImportFile(silent) {
+  if (S.imp.url) {
+    if ($('#talkVideo').dataset.src === S.imp.url) clearVideoSrc();
+    URL.revokeObjectURL(S.imp.url);
+  }
+  Object.assign(S.imp, { file: null, url: '', meta: null, poster: '' });
+  if (silent) return;
+  renderImportFile();
+  renderImportTemplates();
+  updatePreviewChrome();
+}
+
+function renderImportFile() {
+  const { file, meta, poster } = S.imp;
+  $('#impDrop').hidden = !!file;
+  $('#impFile').hidden = !file;
+  if (!file) return;
+  const name = $('#impName');
+  name.textContent = file.name;
+  name.title = file.name;
+  const bits = [];
+  if (meta?.duration > 0) bits.push(fmtClock(meta.duration));
+  if (meta?.width) bits.push(`${meta.width}×${meta.height}`);
+  bits.push(fmtSize(file.size));
+  let note = '';
+  if (meta?.duration > importMaxSec() + 0.5) note = `<b class="vfile-warn">超过 ${fmtLen(importMaxSec())} 上限</b>`;
+  else if (meta && !(meta.duration > 0)) note = '<b class="vfile-note">浏览器预览不了这个格式，上传后会自动转码</b>';
+  $('#impMeta').innerHTML = bits.map((b) => `<span>${esc(b)}</span>`).join('') + note;
+  const th = $('#impThumb');
+  th.style.backgroundImage = poster ? `url('${poster}')` : '';
+  th.classList.toggle('has-img', !!poster);
+}
+
+function renderImportTemplates() {
+  const grid = $('#impTplGrid');
+  grid.innerHTML = TEMPLATES.map((t) =>
+    tplCardHTML(t, { cover: t.sample.cover, body: t.sample.body, bg: S.imp.poster, on: t.id === S.imp.templateId })
+  ).join('');
+  grid.querySelectorAll('.tpl').forEach((b) =>
+    b.addEventListener('click', () => {
+      S.imp.templateId = b.dataset.id;
+      saveImportPrefs();
+      grid.querySelectorAll('.tpl').forEach((x) => x.classList.toggle('is-on', x === b));
+      // 先停在封面给用户看，点播放再看正片
+      if (S.imp.file) setPv('cover');
+    })
+  );
+}
+
+/** 截一帧做模板缩略图背景 */
+function grabFrame(url, duration) {
+  return new Promise((resolve) => {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    let done = false;
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      v.removeAttribute('src');
+      v.load();
+      resolve(r);
+    };
+    v.onloadeddata = () => (v.currentTime = Math.min(0.5, (duration > 0 ? duration : 2) * 0.1));
+    v.onseeked = () => {
+      try {
+        const w = 360;
+        const h = Math.round((v.videoHeight / v.videoWidth) * w) || 640;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        c.getContext('2d').drawImage(v, 0, 0, w, h);
+        finish(c.toDataURL('image/jpeg', 0.8));
+      } catch {
+        finish('');
+      }
+    };
+    v.onerror = () => finish('');
+    setTimeout(() => finish(''), 8000);
+    v.src = url;
+  });
+}
+
+async function submitImport() {
+  const { file, meta } = S.imp;
+  if (!file) {
+    toast('请先选择一个视频', 'err');
+    return;
+  }
+  const max = importMaxSec();
+  if (meta?.duration > max + 0.5) {
+    toast(`视频超过 ${fmtLen(max)}，请先剪短再上传`, 'err');
+    return;
+  }
+  const btn = $('#impSubmit');
+  const label = btn.querySelector('span');
+  btn.disabled = true;
+  btn.classList.add('is-busy');
+  setIcon(btn, 'loader');
+  label.textContent = '正在上传 0%';
   try {
     const fd = new FormData();
+    fd.append('script', $('#impScript').value.trim());
+    fd.append('language', S.imp.lang);
+    fd.append('templateId', S.imp.templateId);
+    fd.append('analyze', String(S.imp.ai));
     fd.append('video', file, file.name);
-    fd.append('script', $('#script').value.trim());
-    fd.append('language', S.lang);
-    toast('正在导入视频…', 'info');
-    const { job } = await api('/api/talk/import', { method: 'POST', body: fd });
+    const { job } = await uploadForm('/api/talk/import', fd, (p) => {
+      label.textContent = p < 1 ? `正在上传 ${Math.floor(p * 100)}%` : '上传完成，正在导入…';
+    });
+    toast(S.imp.ai ? '上传完成，AI 马上开始看视频' : '上传完成，正在导入视频', 'ok');
     loadJob(job);
   } catch (e) {
     toast(e.message, 'err', 6000);
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove('is-busy');
+    setIcon(btn, 'sparkles');
+    label.textContent = '开始加花字';
   }
+}
+
+/** 切换「口播视频」/「视频加花字」标签：两边共用编辑器，各自记住打开的任务 */
+export function setTalkFlow(flow) {
+  flow = flow === 'import' ? 'import' : 'talk';
+  if (flow === S.flow) return;
+  if (saveTimer) saveOverlay();
+  S.saved[S.flow] = S.job?.id || null;
+  S.flow = flow;
+  const tok = ++S.flowTok;
+  stopPolling();
+  clearInterval(S.tick);
+  Object.assign(S, { job: null, overlay: null, prevStatus: '', overlayFrom: '', pv: 'body' });
+  applyFlowChrome();
+  setView('form');
+  resetPreview();
+  const id = S.saved[flow];
+  if (id) {
+    api(`/api/jobs/${id}`)
+      .then(({ job }) => tok === S.flowTok && !S.job && loadJob(job))
+      .catch(() => {});
+  }
+}
+
+function applyFlowChrome() {
+  const t = FLOW_TEXT[S.flow];
+  $('#talkView').dataset.flow = S.flow;
+  $('#talkEyebrow').textContent = t.eyebrow;
+  $('#talkTitle').textContent = t.title;
+  $('#talkLede').textContent = t.lede;
+  $$('#talkStepper li').forEach((li, i) => (li.lastChild.nodeValue = t.steps[i]));
+  $('#talkEmptyT').textContent = t.emptyT;
+  $('#talkEmptyD').textContent = t.emptyD;
+  setIcon($('#talkEmpty .empty-ic'), t.emptyIcon);
 }
 
 /* ================================================================== */
@@ -624,6 +1044,17 @@ export async function openTalkJob(id) {
 }
 
 function loadJob(job) {
+  if (saveTimer) saveOverlay(); // 先存好上一个任务还没保存的花字
+  const flow = job.imported ? 'import' : 'talk';
+  if (flow !== S.flow) {
+    // 从作品列表等地方打开了另一个标签的任务：直接切过去
+    S.saved[S.flow] = S.job?.id || null;
+    S.flow = flow;
+    S.flowTok++;
+    stopPolling();
+    applyFlowChrome();
+    onFlowChange(flow);
+  }
   S.overlayFrom = '';
   S.prevStatus = '';
   S.tab = 'cover';
@@ -653,9 +1084,9 @@ function applyJob(job) {
   S.job = job;
   S.prevStatus = job.status;
 
-  // 花字：首次载入、AI 识别或剪辑完成后采用服务端版本（剪辑会换算字幕时间）
+  // 花字：首次载入、导入 / AI 识别 / 剪辑完成后采用服务端版本（剪辑会换算字幕时间；不用 AI 的导入会在服务端铺好字幕）
   const fromKey = `${job.id}:${job.status === 'analyzing' ? 'a' : 'r'}`;
-  const serverDone = ['analyzing', 'cutting'].includes(prev) && prev !== job.status;
+  const serverDone = ['downloading', 'analyzing', 'cutting'].includes(prev) && prev !== job.status;
   if (job.overlay && (S.overlayFrom.split(':')[0] !== job.id || serverDone)) {
     S.overlay = structuredClone(job.overlay);
   }
@@ -699,7 +1130,7 @@ function applyJob(job) {
 
 function setView(v) {
   S.view = v;
-  $$('#talkView .stage').forEach((s) => (s.hidden = s.dataset.stage !== v));
+  $$('#talkView .stage').forEach((s) => (s.hidden = s.dataset.stage !== v || (!!s.dataset.flow && s.dataset.flow !== S.flow)));
   $('#talkView').dataset.view = v;
   refreshStepper();
   updatePreviewChrome();
@@ -751,7 +1182,7 @@ function stageIndex(job, stages) {
 function renderProgress() {
   const j = S.job;
   if (!j) return;
-  const stages = j.imported ? IMPORT_STAGES : STAGES;
+  const stages = j.imported ? (j.input?.useAI === false ? IMPORT_STAGES.slice(0, 1) : IMPORT_STAGES) : STAGES;
   const cur = stageIndex(j, stages);
   const failed = j.status === 'failed' || j.status === 'cancelled';
   $('#timeline').innerHTML = stages
@@ -784,7 +1215,7 @@ function renderProgress() {
     generating: ['正在生成视频', 'MiniMax H3 正在创作你的口播视频'],
     downloading: [j.imported ? '正在导入视频' : '正在下载视频', '马上就好'],
     analyzing: ['AI 正在识别花字', 'Gemini 正在观看视频'],
-    failed: ['生成失败', '可以返回修改后重新提交'],
+    failed: j.imported ? ['处理失败', '可以返回重新上传'] : ['生成失败', '可以返回修改后重新提交'],
     cancelled: ['任务已取消', '可以返回修改后重新提交'],
   };
   const [t, d] = titles[j.status] || ['已完成', '视频已就绪'];
@@ -839,6 +1270,10 @@ function texts(tplId = S.overlay?.templateId) {
 
 /** 预览里封面停留的秒数（仅首帧时按 0 处理，正片从头显示） */
 function coverEndSec() {
+  if (isLocalPv()) {
+    const th = getTemplate(S.imp.templateId).coverHold;
+    return th ? coverSeconds(th) : 0;
+  }
   const h = S.overlay?.coverHold;
   return !h || h === 'frame' ? 0 : coverSeconds(h);
 }
@@ -887,8 +1322,14 @@ function renderEditor(prevStatus) {
 
   renderCheck();
 
-  $('#aiSummary').textContent = S.overlay.summary ? `AI 理解：${S.overlay.summary}` : 'Gemini 读完视频后自动生成，可随意修改';
+  const noAI = j.input?.useAI === false && !S.overlay.summary;
+  $('#aiSummary').textContent = S.overlay.summary
+    ? `AI 理解：${S.overlay.summary}`
+    : noAI
+      ? '手动填写，或点右边按钮让 Gemini 看完视频来写'
+      : 'Gemini 读完视频后自动生成，可随意修改';
   const rb = $('#reAnalyze');
+  rb.lastChild.nodeValue = noAI ? 'AI 识别' : 'AI 重新识别';
   rb.disabled = analyzing || ['composing', 'cutting'].includes(j.status);
 
   const needFull = prevStatus !== j.status || !$('#tplGrid').children.length;
@@ -911,25 +1352,29 @@ function renderEditor(prevStatus) {
   dl.hidden = !j.final;
   if (j.final) {
     dl.href = j.final.url;
-    dl.download = downloadName('帧作_口播');
+    dl.download = downloadName(j.imported ? '帧作_花字' : '帧作_口播');
   }
   updateOverlay(true);
 }
 
+/** 模板卡片：左封面、右正片 */
+function tplCardHTML(t, { cover, body, bg, on }) {
+  const style = bg ? `style="background-image:url('${bg}')"` : '';
+  return `<button class="tpl ${on ? 'is-on' : ''}" data-id="${t.id}" type="button">
+      <div class="tpl-mini">
+        <div class="tpl-frame" ${style} data-k="${t.coverHold ? `封面 ${t.coverHold}s` : '封面'}"><div class="fz-stage"><div class="fz-layer">${coverHTML(t, { cover, body })}</div></div></div>
+        <div class="tpl-frame" ${style} data-k="正片"><div class="fz-stage"><div class="fz-layer">${renderLayer(t, 'body', body)}${renderSubtitle(t, t.sample.subtitle, { bilingual: !!t.bilingualDefault })}</div></div></div>
+      </div>
+      <div class="tpl-info"><span class="tpl-name"><b></b>${t.name}</span><span class="tpl-desc">${t.tagline}</span></div>
+    </button>`;
+}
+
 function renderTemplates() {
-  const thumb = S.job?.video?.thumb;
   $('#tplGrid').innerHTML = TEMPLATES.map((t) => {
     const tx = texts(t.id);
     const cover = tx.cover.some((s) => s.trim()) ? tx.cover : t.sample.cover;
     const body = tx.body.some((s) => s.trim()) ? tx.body : t.sample.body;
-    const bg = thumb ? `style="background-image:url('${thumb}')"` : '';
-    return `<button class="tpl ${S.overlay.templateId === t.id ? 'is-on' : ''}" data-id="${t.id}">
-      <div class="tpl-mini">
-        <div class="tpl-frame" ${bg} data-k="${t.coverHold ? `封面 ${t.coverHold}s` : '封面'}"><div class="fz-stage"><div class="fz-layer">${coverHTML(t, { cover, body })}</div></div></div>
-        <div class="tpl-frame" ${bg} data-k="正片"><div class="fz-stage"><div class="fz-layer">${renderLayer(t, 'body', body)}${renderSubtitle(t, t.sample.subtitle, { bilingual: !!t.bilingualDefault })}</div></div></div>
-      </div>
-      <div class="tpl-info"><span class="tpl-name"><b></b>${t.name}</span><span class="tpl-desc">${t.tagline}</span></div>
-    </button>`;
+    return tplCardHTML(t, { cover, body, bg: S.job?.video?.thumb, on: S.overlay.templateId === t.id });
   }).join('');
   $$('#tplGrid .tpl').forEach((b) =>
     b.addEventListener('click', () => {
@@ -1238,18 +1683,56 @@ function setScreenRatio(r) {
   sc.classList.toggle('is-landscape', w > h);
 }
 
-function resetPreview() {
+function clearVideoSrc() {
   const v = $('#talkVideo');
   v.pause();
   v.removeAttribute('src');
   v.load();
+  delete v.dataset.src;
+}
+
+function resetPreview() {
+  clearVideoSrc();
   $('#talkStage').innerHTML = '';
   S.lastOverlay = '';
   setScreenRatio(S.ratio);
   updatePreviewChrome();
 }
 
+/** 视频加花字 · 上传页：预览本地视频，叠加所选模板的示例花字 */
+function isLocalPv() {
+  return S.flow === 'import' && S.view === 'form' && !!S.imp.file;
+}
+
+function updateLocalPreview() {
+  const has = !!S.imp.file;
+  $('#talkBusy').hidden = true;
+  $('#talkEmpty').hidden = has;
+  $('#pvSeg').hidden = !has;
+  $('#talkPlayer').hidden = !has;
+  $('#pvSeg button[data-v="final"]').hidden = true;
+  if (S.pv === 'final') S.pv = 'body';
+  if (has) {
+    const m = S.imp.meta;
+    if (m?.width) setScreenRatioDims(m.width, m.height);
+    else setScreenRatio('9:16');
+    const v = $('#talkVideo');
+    if (v.dataset.src !== S.imp.url) {
+      v.dataset.src = S.imp.url;
+      v.src = S.imp.url;
+    }
+    $$('#pvSeg button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === S.pv));
+    $('#pvLabel').textContent = `效果示意 · ${getTemplate(S.imp.templateId).name}`;
+  } else {
+    if ($('#talkVideo').dataset.src) clearVideoSrc();
+    setScreenRatio('9:16');
+    $('#pvLabel').textContent = '实时预览';
+  }
+  updateOverlay(true);
+}
+
 function updatePreviewChrome() {
+  if (S.flow === 'import' && S.view === 'form') return updateLocalPreview();
   const j = S.job;
   const showJob = j && S.view !== 'form';
   const hasVideo = showJob && !!j.video;
@@ -1258,15 +1741,15 @@ function updatePreviewChrome() {
   $('#talkBusy').hidden = !busy;
   $('#talkBusy').classList.toggle('is-fail', !!(showJob && !hasVideo && !busy));
   if (busy) {
-    const t = { preparing: '正在处理素材', submitting: '正在提交任务', generating: '视频生成中', downloading: '正在下载视频' };
+    const t = { preparing: '正在处理素材', submitting: '正在提交任务', generating: '视频生成中', downloading: j.imported ? '正在导入视频' : '正在下载视频' };
     $('#busyText').textContent = t[j.status] || '处理中';
     const eta = fmtEta(j.h3?.eta);
     $('#busySub').textContent = j.status === 'generating' ? (eta ? `预计还需 ${eta}` : j.message || '通常需要 2~6 分钟') : '请稍候';
   }
   if (showJob && !hasVideo && !busy) {
     $('#talkBusy').hidden = false;
-    $('#busyText').textContent = j.status === 'cancelled' ? '任务已取消' : '生成失败';
-    $('#busySub').textContent = '返回修改后可重新提交';
+    $('#busyText').textContent = j.status === 'cancelled' ? '任务已取消' : j.imported ? '处理失败' : '生成失败';
+    $('#busySub').textContent = j.imported ? '返回后可重新上传' : '返回修改后可重新提交';
   }
   $('#pvSeg').hidden = !hasVideo;
   $('#talkPlayer').hidden = !hasVideo;
@@ -1284,6 +1767,8 @@ function updatePreviewChrome() {
     $$('#pvSeg button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === S.pv));
     $('#pvLabel').textContent = S.pv === 'final' ? '成品视频' : S.pv === 'cover' ? coverLabel() : '正片 · 实时预览';
   } else {
+    // 没有可看的视频（表单页、生成中）：停掉播放，免得在遮罩后面继续出声
+    if ($('#talkVideo').dataset.src) clearVideoSrc();
     $('#pvLabel').textContent = '实时预览';
   }
   updateOverlay(true);
@@ -1323,18 +1808,21 @@ function currentSub(t) {
 
 function updateOverlay(force) {
   const stage = $('#talkStage');
-  if (!S.job?.video || !S.overlay || S.view === 'form' || S.pv === 'final') {
+  const local = isLocalPv();
+  if (!local && (!S.job?.video || !S.overlay || S.view === 'form' || S.pv === 'final')) {
     if (stage.innerHTML) stage.innerHTML = '';
     S.lastOverlay = '';
     return;
   }
-  const tpl = getTemplate(S.overlay.templateId);
-  const tx = texts();
+  const tpl = getTemplate(local ? S.imp.templateId : S.overlay.templateId);
+  const tx = local ? tpl.sample : texts();
   const v = $('#talkVideo');
   let html;
   if (S.pv === 'cover' || v.currentTime < coverEndSec()) {
     // 封面期间：和成片一致，只显示封面层（字幕不显示）
     html = coverHTML(tpl, tx);
+  } else if (local) {
+    html = renderLayer(tpl, 'body', tx.body) + renderSubtitle(tpl, tpl.sample.subtitle, { bilingual: !!tpl.bilingualDefault });
   } else {
     const sub = currentSub(v.currentTime);
     html = renderLayer(tpl, 'body', tx.body) + (sub ? renderSubtitle(tpl, sub, { bilingual: S.overlay.subtitles.bilingual }) : '');
@@ -1412,7 +1900,7 @@ function initPlayer() {
     setIcon($('#pvMute'), v.muted ? 'volume-x' : 'volume');
   });
   $('#talkScreen').addEventListener('click', (e) => {
-    if (S.job?.video && !e.target.closest('button')) v.paused ? v.play() : v.pause();
+    if (v.dataset.src && !e.target.closest('button')) v.paused ? v.play().catch(() => {}) : v.pause();
   });
 }
 

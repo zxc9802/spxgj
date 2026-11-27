@@ -1,4 +1,5 @@
-import { $, $$, api, sseRequest, toast, icon, setIcon, esc, debounce, ls, setRangeFill, bindSeg, downloadName } from './ui.js';
+import { $, $$, api, sseRequest, toast, icon, setIcon, esc, confirmModal, debounce, ls, setRangeFill, bindSeg, downloadName } from './ui.js';
+import { loadLibrary, onLibrary, libItems, libItem, saveToLibrary, deleteFromLibrary, libFile } from './library.js';
 
 const SAMPLE_TITLE = '视频号 7 个违规点 收藏避坑';
 const SAMPLE = `很多账号被处罚，不是大问题，而是栽在这些不起眼的细节上：
@@ -21,6 +22,8 @@ const M = {
   autoDur: true,
   duration: 10,
   bgm: null,
+  bgmLib: '', // 背景音乐来自 / 已存入音乐库时，对应的素材库 id
+  bgmSaving: false,
   job: null,
   busy: false,
   code: '',
@@ -74,15 +77,21 @@ export function initMotion(config, { onChange } = {}) {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
-    M.bgm = f;
-    renderBgm();
+    setBgm(f, '');
   });
   $('#bgmClear').addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    M.bgm = null;
-    renderBgm();
+    setBgm(null, '');
   });
+  $('#bgmSave').addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    saveBgm();
+  });
+  $('#musicLib').addEventListener('click', onMusicLibClick);
+  onLibrary(renderBgm);
+  loadLibrary().catch(() => {});
 
   $('#mGenerate').addEventListener('click', generate);
   $('#reviseBtn').addEventListener('click', () => revise($('#reviseInput').value));
@@ -178,11 +187,108 @@ function updateDur() {
   $('#mDurVal').textContent = `${M.duration} 秒`;
 }
 
+/* ================================================================== */
+/* 背景音乐 · 音乐库                                                     */
+/* ================================================================== */
+
+let libAudio = null;
+
+function setBgm(file, libId) {
+  M.bgm = file;
+  M.bgmLib = file ? libId : '';
+  renderBgm();
+}
+
 function renderBgm() {
+  // 音乐库里的那首被删掉了：当前选的音乐还能用，只是不再标「已在音乐库」
+  if (M.bgmLib && !libItem(M.bgmLib)) M.bgmLib = '';
   const d = $('#bgmDrop');
   d.classList.toggle('has-file', !!M.bgm);
-  $('#bgmText').textContent = M.bgm ? M.bgm.name : '选择一段音乐，循环铺满并在结尾淡出';
+  $('#bgmText').textContent = M.bgm ? M.bgm.name : '上传一段音乐，循环铺满并在结尾淡出';
   $('#bgmClear').hidden = !M.bgm;
+  const save = $('#bgmSave');
+  save.hidden = !M.bgm;
+  // 按钮在 <label> 里，不用 disabled：禁用的按钮点不到，点击会落到 label 上打开选文件
+  save.setAttribute('aria-disabled', String(!!M.bgmLib || M.bgmSaving));
+  save.classList.toggle('is-saved', !!M.bgmLib);
+  setIcon(save, M.bgmLib ? 'check' : M.bgmSaving ? 'loader' : 'bookmark');
+  save.querySelector('span').textContent = M.bgmLib ? '已在音乐库' : M.bgmSaving ? '保存中…' : '存入音乐库';
+  renderMusicLib();
+}
+
+function renderMusicLib() {
+  const list = libItems('music');
+  const box = $('#musicLib');
+  if (!list.length) {
+    box.innerHTML = '<p class="lib-empty">还没有保存的音乐。上传后点「存入音乐库」，下次直接选用。</p>';
+    return;
+  }
+  const playing = libAudio?.dataset.id;
+  box.innerHTML = list
+    .map(
+      (it) => `<div class="mlib-item ${it.id === M.bgmLib ? 'is-on' : ''} ${it.id === playing ? 'is-playing' : ''}" data-id="${it.id}">
+        <button class="mlib-play" data-act="play" type="button" aria-label="试听">${icon(it.id === playing ? 'pause' : 'play')}</button>
+        <button class="mlib-name" data-act="pick" type="button" title="${esc(it.fileName)}">${esc(it.name)}</button>
+        <button class="mlib-x" data-act="del" type="button" aria-label="从音乐库删除">${icon('x')}</button>
+      </div>`
+    )
+    .join('');
+}
+
+async function saveBgm() {
+  if (!M.bgm || M.bgmLib || M.bgmSaving) return;
+  const file = M.bgm;
+  M.bgmSaving = true;
+  renderBgm();
+  try {
+    const { item, existed } = await saveToLibrary('music', file);
+    if (M.bgm === file) M.bgmLib = item.id; // 保存期间换了别的音乐就不标了
+    toast(existed ? '音乐库里已经有这首了' : '已存入音乐库，下次可直接选用', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    M.bgmSaving = false;
+    renderBgm();
+  }
+}
+
+function stopLibAudio() {
+  if (!libAudio) return;
+  libAudio.pause();
+  libAudio = null;
+  renderMusicLib();
+}
+
+async function onMusicLibClick(e) {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const it = libItem(b.closest('.mlib-item')?.dataset.id);
+  if (!it) return;
+  if (b.dataset.act === 'play') {
+    if (libAudio?.dataset.id === it.id) return stopLibAudio();
+    stopLibAudio();
+    libAudio = new Audio(it.url);
+    libAudio.dataset.id = it.id;
+    libAudio.onended = stopLibAudio;
+    libAudio.play().catch(() => stopLibAudio());
+    renderMusicLib();
+  } else if (b.dataset.act === 'pick') {
+    if (M.bgmLib === it.id) return setBgm(null, '');
+    try {
+      setBgm(await libFile(it), it.id);
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  } else if (b.dataset.act === 'del') {
+    if (!(await confirmModal('从音乐库删除', `删除「${it.name}」？已经导出的视频不受影响。`, '删除'))) return;
+    if (libAudio?.dataset.id === it.id) stopLibAudio();
+    try {
+      await deleteFromLibrary(it.id);
+      toast('已从音乐库删除', 'ok');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  }
 }
 
 /* ================================================================== */
