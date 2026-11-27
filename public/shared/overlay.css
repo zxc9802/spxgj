@@ -1,0 +1,73 @@
+/* 花字渲染样式：前端预览与后端合成共用 */
+.fz-stage {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  pointer-events: none;
+  overflow: hidden;
+  font-family: 'PuHuiTi', 'PingFang SC', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.fz-stage > .fz-layer {
+  position: absolute;
+  inset: 0;
+  /* u = 9:16 画幅宽度的 1%，横屏时按高度折算 */
+  --u: min(1cqw, 0.5625cqh);
+}
+.fz-block {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.fz-block.is-center { transform: translateY(-50%); }
+.fz-block.has-shadow { filter: drop-shadow(0 calc(var(--u) * 0.35) 0 rgba(0, 0, 0, 0.28)); }
+.fz-block.has-band {
+  background: var(--band);
+  padding: calc(var(--u) * 1.3) 0 calc(var(--u) * 1.5);
+}
+.fz-line {
+  display: grid;
+  justify-items: center;
+  white-space: nowrap;
+  line-height: var(--lh, 1.2);
+  font-weight: var(--fw);
+  font-size: calc(var(--fs) * var(--u));
+  letter-spacing: 0.01em;
+}
+.fz-line.fz-fit {
+  font-size: min(calc(var(--fs) * var(--u)), calc(var(--maxw) * 1cqw / var(--units)));
+}
+.fz-line.fz-wrap {
+  white-space: normal;
+  text-align: center;
+  max-width: calc(var(--maxw) * 1cqw);
+  line-height: 1.22;
+  margin-top: calc(var(--u) * 0.4);
+}
+.fz-line > span { grid-area: 1 / 1; }
+.fz-s {
+  color: var(--st);
+  -webkit-text-stroke: calc(var(--swem) * 2em) var(--st);
+}
+.fz-f { color: var(--fill); }
+.fz-s .hl { color: var(--hls); -webkit-text-stroke-color: var(--hls); }
+.fz-f .hl { color: var(--hlf); }
+.fz-glow {
+  filter: drop-shadow(0 0 calc(var(--u) * 1.3) var(--glow)) drop-shadow(0 0 calc(var(--u) * 0.45) var(--glow));
+}
+/* 投影（立体感） */
+.fz-shadow {
+  filter: drop-shadow(calc(var(--u) * var(--shx)) calc(var(--u) * var(--shy)) calc(var(--u) * var(--shb)) var(--shc));
+}
+/* 渐变填充（金属 / 青色字） */
+.fz-grad .fz-f {
+  background: var(--grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+/* 斜体字效 */
+.fz-skew { transform: skewX(var(--skew)); }

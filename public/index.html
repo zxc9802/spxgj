@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>帧作 · AI 短视频工坊</title>
+  <meta name="description" content="上传文案与素材生成口播视频并自动加花字；输入文字一键生成逐段浮现的文字动画视频。" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23FFE066'/%3E%3Cstop offset='1' stop-color='%23FFAA1F'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M24 19l22 13-22 13z' fill='%231a1400'/%3E%3C/svg%3E" />
+  <link rel="preload" href="/fonts/AlibabaPuHuiTi-3-55-Regular.ttf" as="font" type="font/ttf" crossorigin />
+  <link rel="stylesheet" href="/shared/fonts.css" />
+  <link rel="stylesheet" href="/shared/overlay.css" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="bg-aura" aria-hidden="true"></div>
+  <div class="bg-grain" aria-hidden="true"></div>
+
+  <!-- ============ 顶栏 ============ -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32"><path d="M12 9.5l11 6.5-11 6.5z" /></svg>
+      </div>
+      <div class="brand-text">
+        <strong>帧作</strong>
+        <span>AI 短视频工坊</span>
+      </div>
+    </div>
+
+    <nav class="mode-switch" role="tablist" aria-label="功能切换">
+      <span class="mode-thumb" aria-hidden="true"></span>
+      <button role="tab" class="mode-btn is-active" data-mode="talk" aria-selected="true">
+        <i data-icon="mic"></i><span>口播视频</span>
+      </button>
+      <button role="tab" class="mode-btn" data-mode="motion" aria-selected="false">
+        <i data-icon="type"></i><span>文字动画</span>
+      </button>
+    </nav>
+
+    <div class="topbar-right">
+      <button class="btn btn-ghost btn-sm" id="historyBtn">
+        <i data-icon="history"></i><span>我的作品</span><em class="count" id="historyCount" hidden>0</em>
+      </button>
+    </div>
+  </header>
+
+  <!-- ============ 口播视频 ============ -->
+  <main class="workspace" id="talkView" data-view="form">
+    <section class="col-main">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">MiniMax H3 · 全能参考生视频</p>
+          <h1>一段文案，生成会说话的口播视频</h1>
+          <p class="lede">上传人物照片、声音和动作参考，AI 生成口播；再由 Gemini 读完视频，自动写好封面大字、标题花字和字幕。</p>
+        </div>
+        <ol class="stepper" id="talkStepper">
+          <li data-step="form" class="is-active"><span>1</span>素材</li>
+          <li data-step="progress"><span>2</span>生成</li>
+          <li data-step="editor"><span>3</span>花字</li>
+        </ol>
+      </div>
+
+      <!-- ---------- 步骤 1：素材 ---------- -->
+      <div class="stage" data-stage="form">
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">01</span>
+            <div>
+              <h2>口播文案</h2>
+              <p>人物会逐字说出这段话</p>
+            </div>
+            <div class="seg seg-sm" id="langSeg" role="radiogroup" aria-label="说话语言">
+              <button data-v="zh" class="is-on">普通话</button>
+              <button data-v="yue">粤语</button>
+              <button data-v="en">English</button>
+              <button data-v="ms">Melayu</button>
+            </div>
+          </header>
+          <div class="field">
+            <textarea id="script" rows="5" maxlength="2000" placeholder="例如：来海南过冬，就选博鳌！业主食堂包三餐，棋牌麻将随便玩，离海边只有 200 米，拎包就能入住。带上老伴，来这里享受暖暖的冬天吧。"></textarea>
+            <div class="field-foot">
+              <span id="scriptCount">0 字</span>
+              <span class="dot-sep"></span>
+              <span id="scriptEst">预计口播 0 秒</span>
+              <span class="warn-text" id="scriptWarn" hidden>超过 30 秒上限，建议精简</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">02</span>
+            <div>
+              <h2>口播形式</h2>
+              <p>选一种，用提示词控制人物动作和镜头（不上传参考视频）</p>
+            </div>
+          </header>
+          <div class="styles" id="styleRow"></div>
+        </article>
+
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">03</span>
+            <div>
+              <h2>人物 · 声音 · 场景</h2>
+              <p>口播里的人、声音和场景都用你上传的</p>
+            </div>
+            <span class="pill-count" id="assetCount">0 / 12</span>
+          </header>
+
+          <div class="drops drops-4">
+            <label class="drop" data-kind="images" data-role="person">
+              <input type="file" accept="image/*" multiple hidden />
+              <span class="drop-ic"><i data-icon="user"></i></span>
+              <span class="drop-t">人物</span>
+              <span class="drop-d">口播的人<br />正脸清晰的照片</span>
+            </label>
+            <label class="drop" data-kind="audios">
+              <input type="file" accept="audio/*,.m4a,.aac,.wav,.mp3" multiple hidden />
+              <span class="drop-ic"><i data-icon="mic"></i></span>
+              <span class="drop-t">声音</span>
+              <span class="drop-d">克隆音色<br />2~15 秒清晰人声</span>
+            </label>
+            <label class="drop" data-kind="images" data-role="scene">
+              <input type="file" accept="image/*" multiple hidden />
+              <span class="drop-ic"><i data-icon="mountain"></i></span>
+              <span class="drop-t">场景</span>
+              <span class="drop-d">口播的背景<br />海边、客厅、门店…</span>
+            </label>
+            <label class="drop" data-kind="images" data-role="product">
+              <input type="file" accept="image/*" multiple hidden />
+              <span class="drop-ic"><i data-icon="image"></i></span>
+              <span class="drop-t">产品 · 其他</span>
+              <span class="drop-d">可选<br />要出镜的产品等</span>
+            </label>
+          </div>
+
+          <div class="assets" id="assetList" hidden></div>
+        </article>
+
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">04</span>
+            <div>
+              <h2>画面设置</h2>
+              <p>比例、清晰度与时长</p>
+            </div>
+          </header>
+
+          <div class="field">
+            <label class="label" for="extra">场景与风格 <em>可选</em></label>
+            <input id="extra" class="input" maxlength="300" placeholder="如：海边度假公寓的阳台，午后暖阳，轻松惬意，电影质感" />
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <span class="label">画面比例</span>
+              <div class="ratio-row" id="ratioRow">
+                <button data-v="9:16" class="is-on"><i class="rt" style="--w:9;--h:16"></i>9:16</button>
+                <button data-v="3:4"><i class="rt" style="--w:3;--h:4"></i>3:4</button>
+                <button data-v="1:1"><i class="rt" style="--w:1;--h:1"></i>1:1</button>
+                <button data-v="16:9"><i class="rt" style="--w:16;--h:9"></i>16:9</button>
+              </div>
+            </div>
+            <div class="field">
+              <span class="label">清晰度</span>
+              <div class="seg seg-res" id="resSeg">
+                <button data-v="480P">480P</button>
+                <button data-v="768P" class="is-on">768P</button>
+                <button data-v="1080P">1080P</button>
+                <button data-v="2K">2K</button>
+                <button data-v="4K">4K</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="label-row">
+              <span class="label">视频时长</span>
+              <label class="chip-toggle"><input type="checkbox" id="autoDur" checked /><span>按文案自动</span></label>
+              <b class="dur-val" id="durVal">5 秒</b>
+            </div>
+            <input type="range" id="duration" min="4" max="30" step="1" value="5" class="range" />
+            <div class="range-ticks"><span>4s</span><span>10s</span><span>15s</span><span>20s</span><span>25s</span><span>30s</span></div>
+            <p class="dur-warn" id="durWarn" hidden></p>
+          </div>
+
+          <details class="adv" id="advBox">
+            <summary><i data-icon="sliders"></i>高级设置<span>提示词 · Skill · 水印</span><i data-icon="chevron" class="chev"></i></summary>
+            <div class="adv-body">
+              <div class="field">
+                <div class="label-row">
+                  <span class="label">发送给 H3 的提示词</span>
+                  <span class="tag" id="promptTag">自动生成</span>
+                  <button class="link-btn" id="promptReset" hidden>恢复自动</button>
+                </div>
+                <textarea id="promptBox" class="mono" rows="7" spellcheck="false"></textarea>
+                <p class="hint">素材标签 <code>&lt;Picture 1&gt;</code> <code>&lt;Video 1&gt;</code> <code>&lt;Audio 1&gt;</code> 按上传顺序编号；台词放在 <code>&lt;d&gt;[Chinese] …&lt;/d&gt;</code> 中。手动修改后将使用你的版本。</p>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label class="label" for="skillSel">Skill（镜头语言模板）</label>
+                  <div class="select-wrap">
+                    <select id="skillSel"><option value="">不使用</option></select>
+                  </div>
+                </div>
+                <div class="field toggles">
+                  <label class="switch"><input type="checkbox" id="watermark" /><span class="sw"></span>添加 AIGC 水印</label>
+                  <label class="switch"><input type="checkbox" id="muteAudio" /><span class="sw"></span>成片静音（去掉音轨）</label>
+                </div>
+              </div>
+            </div>
+          </details>
+        </article>
+
+        <div class="cta-bar">
+          <button class="btn btn-primary btn-xl" id="talkSubmit">
+            <i data-icon="sparkles"></i>
+            <span>生成口播视频</span>
+          </button>
+          <label class="import-link">
+            <input type="file" accept="video/*" hidden id="importInput" />
+            <i data-icon="upload"></i>已有视频？跳过生成，直接加花字
+          </label>
+        </div>
+      </div>
+
+      <!-- ---------- 步骤 2：生成进度 ---------- -->
+      <div class="stage" data-stage="progress" hidden>
+        <article class="card progress-card">
+          <header class="card-head">
+            <span class="card-no live-dot"></span>
+            <div>
+              <h2 id="progTitle">正在生成</h2>
+              <p id="progSub">MiniMax H3 正在创作你的口播视频</p>
+            </div>
+            <span class="elapsed" id="progElapsed">00:00</span>
+          </header>
+          <ol class="timeline" id="timeline"></ol>
+          <div class="prog-msg" id="progMsg"></div>
+          <ul class="warn-list" id="progWarns" hidden></ul>
+          <div class="error-box" id="progError" hidden></div>
+          <details class="adv slim" id="progPromptBox" hidden>
+            <summary><i data-icon="code"></i>本次使用的提示词<i data-icon="chevron" class="chev"></i></summary>
+            <pre class="prompt-pre" id="progPrompt"></pre>
+          </details>
+          <div class="row-actions">
+            <button class="btn btn-ghost" id="progBack"><i data-icon="arrow-left"></i>返回修改</button>
+            <button class="btn btn-danger-ghost" id="progCancel" hidden><i data-icon="x"></i>取消任务</button>
+          </div>
+        </article>
+      </div>
+
+      <!-- ---------- 步骤 3：花字编辑 ---------- -->
+      <div class="stage" data-stage="editor" hidden>
+        <article class="card check-card" id="checkCard" hidden>
+          <header class="card-head">
+            <span class="card-no"><i data-icon="scan"></i></span>
+            <div>
+              <h2>台词校对</h2>
+              <p>AI 逐字听写成片，和你的文案对比：红色是文案里没有的话</p>
+            </div>
+          </header>
+          <div class="ck-body"></div>
+        </article>
+
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">01</span>
+            <div>
+              <h2>花字模板</h2>
+              <p>封面默认只在第一帧（金句全屏字停留 3 秒）；正片标题全程固定</p>
+            </div>
+          </header>
+          <div class="tpl-grid" id="tplGrid"></div>
+        </article>
+
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">02</span>
+            <div>
+              <h2>花字文案</h2>
+              <p id="aiSummary">Gemini 读完视频后自动生成，可随意修改</p>
+            </div>
+            <button class="btn btn-soft btn-sm" id="reAnalyze"><i data-icon="wand"></i>AI 重新识别</button>
+          </header>
+          <div class="notice" id="analyzeNotice" hidden></div>
+          <div class="tabs" id="textTabs">
+            <button data-tab="cover" class="is-on">封面 · 第一帧</button>
+            <button data-tab="body">正片 · 全程固定</button>
+          </div>
+          <div class="slot-list" id="slotList"></div>
+          <div class="slot-foot">
+            <p class="hint">用 <code>*星号*</code> 包住关键词即可高亮，例如 <code>每天*2马币*获客</code></p>
+            <div class="inline-field">
+              <span>封面停留</span>
+              <div class="seg seg-xs" id="coverHoldSeg">
+                <button data-v="frame" class="is-on">仅首帧</button>
+                <button data-v="0.5">0.5 秒</button>
+                <button data-v="1">1 秒</button>
+                <button data-v="1.5">1.5 秒</button>
+                <button data-v="3">3 秒</button>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="card">
+          <header class="card-head">
+            <span class="card-no">03</span>
+            <div>
+              <h2>字幕</h2>
+              <p>按说话节奏自动断句，可调整时间与文字</p>
+            </div>
+            <div class="head-toggles">
+              <label class="switch sm"><input type="checkbox" id="subBilingual" /><span class="sw"></span>双语</label>
+              <label class="switch sm"><input type="checkbox" id="subEnabled" checked /><span class="sw"></span>显示字幕</label>
+            </div>
+          </header>
+          <div class="subs" id="subList"></div>
+          <button class="btn btn-ghost btn-sm add-sub" id="addSub"><i data-icon="plus"></i>添加一条字幕</button>
+        </article>
+
+        <div class="cta-bar sticky-cta" id="composeBar">
+          <button class="btn btn-primary btn-xl" id="composeBtn">
+            <i data-icon="film"></i><span>合成带花字的视频</span>
+          </button>
+          <a class="btn btn-secondary btn-xl" id="downloadBtn" hidden download><i data-icon="download"></i><span>下载成品</span></a>
+          <button class="btn btn-ghost" id="newTalkBtn"><i data-icon="plus"></i>新建</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- 预览 ---------- -->
+    <aside class="col-preview">
+      <div class="preview-shell">
+        <div class="preview-top">
+          <div class="seg seg-xs" id="pvSeg" hidden>
+            <button data-v="cover">封面</button>
+            <button data-v="body" class="is-on">正片</button>
+            <button data-v="final" hidden>成品</button>
+          </div>
+          <span class="pv-label" id="pvLabel">实时预览</span>
+        </div>
+
+        <div class="phone" id="talkPhone">
+          <div class="screen" id="talkScreen" style="--ar: 9/16">
+            <video id="talkVideo" playsinline preload="metadata"></video>
+            <div class="fz-stage" id="talkStage"></div>
+
+            <div class="screen-empty" id="talkEmpty">
+              <div class="aurora"></div>
+              <div class="empty-inner">
+                <div class="empty-ic"><i data-icon="mic"></i></div>
+                <p class="empty-t">你的口播视频会出现在这里</p>
+                <p class="empty-d">生成完成后，花字会实时叠加预览</p>
+              </div>
+              <div class="empty-sample fz-stage" id="talkSample"></div>
+            </div>
+
+            <div class="screen-busy" id="talkBusy" hidden>
+              <div class="busy-orb"><span></span><span></span><span></span></div>
+              <div class="busy-fail"><i data-icon="alert"></i></div>
+              <p class="busy-t" id="busyText">视频生成中</p>
+              <p class="busy-d" id="busySub">通常需要 2~6 分钟</p>
+              <div class="busy-bar"><i></i></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="player" id="talkPlayer" hidden>
+          <button class="icon-btn" id="pvPlay" aria-label="播放"><i data-icon="play"></i></button>
+          <span class="time" id="pvTime">0:00</span>
+          <input type="range" class="range range-thin" id="pvSeek" min="0" max="1000" value="0" aria-label="进度" />
+          <span class="time muted" id="pvDur">0:00</span>
+          <button class="icon-btn" id="pvMute" aria-label="静音"><i data-icon="volume"></i></button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ============ 文字动画 ============ -->
+  <main class="workspace" id="motionView" hidden>
+    <section class="col-main">
+      <div class="page-head">
+        <div>
+          <p class="eyebrow">DeepSeek V4.1 Flash · 代码生成视频</p>
+          <h1>输入文字，生成逐段浮现的动画视频</h1>
+          <p class="lede">暖黄底色、几何装饰、段落依次淡入——AI 现场写出动画代码，实时预览，一键导出 MP4。</p>
+        </div>
+      </div>
+
+      <article class="card">
+        <header class="card-head">
+          <span class="card-no">01</span>
+          <div>
+            <h2>文字内容</h2>
+            <p>每段换行，AI 会自动排版、分页和挑选重点词</p>
+          </div>
+        </header>
+        <div class="field">
+          <input id="mTitle" class="input input-title" maxlength="40" placeholder="标题（可选，留空由 AI 提炼）" />
+        </div>
+        <div class="field">
+          <textarea id="mText" rows="9" maxlength="3000" placeholder="很多账号被处罚，不是大问题，而是栽在这些不起眼的细节上：&#10;1、大量发同质化模板视频，账号会被打上低质标签，推荐持续变少；&#10;2、箭头、圈图引导点击链接，是审核重点，尽量不要做；&#10;3、金融投资类内容管控严格，无资质不要分享行情、荐股；&#10;……"></textarea>
+          <div class="field-foot">
+            <span id="mCount">0 字</span>
+            <span class="dot-sep"></span>
+            <span id="mParas">0 段</span>
+            <button class="link-btn" id="mSample">填入示例</button>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <header class="card-head">
+          <span class="card-no">02</span>
+          <div>
+            <h2>风格与节奏</h2>
+            <p>默认还原参考样片的暖阳黄</p>
+          </div>
+        </header>
+        <div class="field">
+          <span class="label">配色</span>
+          <div class="themes" id="themeRow"></div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <span class="label">画面比例</span>
+            <div class="ratio-row" id="mRatioRow">
+              <button data-v="9:16" class="is-on"><i class="rt" style="--w:9;--h:16"></i>9:16</button>
+              <button data-v="3:4"><i class="rt" style="--w:3;--h:4"></i>3:4</button>
+              <button data-v="1:1"><i class="rt" style="--w:1;--h:1"></i>1:1</button>
+              <button data-v="16:9"><i class="rt" style="--w:16;--h:9"></i>16:9</button>
+            </div>
+          </div>
+          <div class="field">
+            <span class="label">出字节奏</span>
+            <div class="seg" id="paceSeg">
+              <button data-v="slow">舒缓</button>
+              <button data-v="normal" class="is-on">标准</button>
+              <button data-v="fast">紧凑</button>
+            </div>
+          </div>
+        </div>
+        <div class="field">
+          <div class="label-row">
+            <span class="label">视频时长</span>
+            <label class="chip-toggle"><input type="checkbox" id="mAutoDur" checked /><span>自动</span></label>
+            <b class="dur-val" id="mDurVal">10 秒</b>
+          </div>
+          <input type="range" id="mDuration" min="5" max="60" step="1" value="10" class="range" />
+          <div class="range-ticks"><span>5s</span><span>15s</span><span>25s</span><span>35s</span><span>45s</span><span>60s</span></div>
+        </div>
+        <div class="field">
+          <span class="label">背景音乐 <em>可选，导出时混入</em></span>
+          <label class="bgm-drop" id="bgmDrop">
+            <input type="file" accept="audio/*,.m4a,.aac,.wav,.mp3" hidden id="bgmInput" />
+            <span class="drop-ic sm"><i data-icon="music"></i></span>
+            <span class="bgm-text" id="bgmText">选择一段音乐，循环铺满并在结尾淡出</span>
+            <button class="icon-btn sm" id="bgmClear" hidden aria-label="移除音乐"><i data-icon="x"></i></button>
+          </label>
+        </div>
+      </article>
+
+      <div class="cta-bar">
+        <button class="btn btn-primary btn-xl" id="mGenerate">
+          <i data-icon="sparkles"></i><span>生成动画</span>
+        </button>
+      </div>
+
+      <article class="card code-card" id="codeCard" hidden>
+        <header class="card-head">
+          <span class="card-no"><i data-icon="code"></i></span>
+          <div>
+            <h2 id="codeTitle">动画代码</h2>
+            <p id="codeSub">DeepSeek 正在实时编写</p>
+          </div>
+          <div class="code-actions">
+            <button class="btn btn-ghost btn-sm" id="codeCopy" hidden><i data-icon="copy"></i>复制</button>
+            <button class="btn btn-ghost btn-sm" id="codeEdit" hidden><i data-icon="edit"></i>编辑</button>
+          </div>
+        </header>
+        <ol class="code-steps" id="codeSteps">
+          <li data-s="writing"><span></span>编写代码</li>
+          <li data-s="checking"><span></span>排版自检</li>
+          <li data-s="fixing" hidden><span></span>自动修复</li>
+          <li data-s="done"><span></span>完成</li>
+        </ol>
+        <div class="code-view">
+          <div class="think-line" id="thinkLine" hidden><i data-icon="brain"></i><span>正在构思版式与节奏…</span></div>
+          <pre class="code-pre" id="codePre"><code id="codeOut"></code></pre>
+          <textarea class="code-edit mono" id="codeEditor" spellcheck="false" hidden></textarea>
+        </div>
+        <div class="row-actions" id="codeEditActions" hidden>
+          <button class="btn btn-ghost btn-sm" id="codeCancel">取消</button>
+          <button class="btn btn-soft btn-sm" id="codeApply"><i data-icon="check"></i>应用修改</button>
+        </div>
+      </article>
+
+      <article class="card" id="reviseCard" hidden>
+        <header class="card-head">
+          <span class="card-no"><i data-icon="wand"></i></span>
+          <div>
+            <h2>微调</h2>
+            <p>用一句话告诉 AI 想怎么改</p>
+          </div>
+        </header>
+        <div class="revise-box">
+          <input class="input" id="reviseInput" maxlength="300" placeholder="例如：标题再大一点，关键词换成更醒目的红色" />
+          <button class="btn btn-soft" id="reviseBtn"><i data-icon="send"></i>修改</button>
+        </div>
+        <div class="chips" id="reviseChips">
+          <button>节奏再快一点</button>
+          <button>标题更醒目</button>
+          <button>装饰图形少一点、更干净</button>
+          <button>多高亮几个关键词</button>
+          <button>字号再大一点</button>
+        </div>
+      </article>
+
+      <div class="cta-bar sticky-cta" id="exportBar" hidden>
+        <button class="btn btn-primary btn-xl" id="mExport">
+          <i data-icon="film"></i><span>导出 MP4</span>
+        </button>
+        <a class="btn btn-secondary btn-xl" id="mDownload" hidden download><i data-icon="download"></i><span>下载视频</span></a>
+        <div class="export-prog" id="exportProg" hidden>
+          <div class="ep-bar"><i id="epFill"></i></div>
+          <span id="epText">渲染中 0%</span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="col-preview">
+      <div class="preview-shell">
+        <div class="preview-top">
+          <div class="seg seg-xs" id="mPvSeg" hidden>
+            <button data-v="live" class="is-on">实时预览</button>
+            <button data-v="final">成品视频</button>
+          </div>
+          <span class="pv-label" id="mPvLabel">样式预览</span>
+        </div>
+        <div class="phone">
+          <div class="screen" id="mScreen" style="--ar: 9/16">
+            <iframe id="mFrame" title="动画预览" hidden></iframe>
+            <video id="mVideo" playsinline controls hidden></video>
+
+            <div class="m-demo" id="mDemo" data-theme="sunny">
+              <i class="sh sh1"></i><i class="sh sh2"></i><i class="sh sh3"></i><i class="sh sh4"></i>
+              <div class="m-demo-inner">
+                <h3>做好短视频的<br />5 个关键细节</h3>
+                <p style="--d:0">很多人拍了很久没起色，问题往往出在这些<b>小细节</b>上：</p>
+                <p style="--d:1">1、开头 3 秒必须抛出<b>钩子</b>，留住用户；</p>
+                <p style="--d:2">2、字幕要大而清晰，<b>关键词</b>做高亮；</p>
+                <p style="--d:3">3、画面稳定、光线充足，<b>质感</b>先过关；</p>
+                <p style="--d:4">4、结尾给出明确的<b>行动指引</b>。</p>
+              </div>
+            </div>
+
+            <div class="screen-busy" id="mBusy" hidden>
+              <div class="busy-orb"><span></span><span></span><span></span></div>
+              <p class="busy-t" id="mBusyText">DeepSeek 正在写代码</p>
+              <p class="busy-d" id="mBusySub">代码写完立刻在这里播放</p>
+              <div class="busy-bar"><i></i></div>
+            </div>
+          </div>
+        </div>
+        <div class="player" id="mPlayer" hidden>
+          <button class="icon-btn" id="mPlay" aria-label="播放"><i data-icon="pause"></i></button>
+          <span class="time" id="mTime">0.0s</span>
+          <input type="range" class="range range-thin" id="mSeek" min="0" max="1000" value="0" aria-label="进度" />
+          <span class="time muted" id="mDurLabel">0.0s</span>
+          <button class="icon-btn" id="mRestart" aria-label="重新播放"><i data-icon="rotate"></i></button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ============ 作品抽屉 ============ -->
+  <div class="drawer-mask" id="drawerMask" hidden></div>
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <header class="drawer-head">
+      <div>
+        <h3>我的作品</h3>
+        <p>所有任务都保存在本地 data 目录</p>
+      </div>
+      <button class="icon-btn" id="drawerClose" aria-label="关闭"><i data-icon="x"></i></button>
+    </header>
+    <div class="tabs tabs-sm" id="drawerTabs">
+      <button data-k="" class="is-on">全部</button>
+      <button data-k="talk">口播视频</button>
+      <button data-k="motion">文字动画</button>
+    </div>
+    <div class="drawer-list" id="drawerList"></div>
+  </aside>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="modal-mask" id="modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true">
+      <h4 id="modalTitle">确认</h4>
+      <p id="modalText"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="modalCancel">取消</button>
+        <button class="btn btn-danger" id="modalOk">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

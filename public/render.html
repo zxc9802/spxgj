@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>overlay renderer</title>
+  <link rel="stylesheet" href="/shared/fonts.css" />
+  <link rel="stylesheet" href="/shared/overlay.css" />
+  <style>
+    html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+    #stage { position: fixed; inset: 0; }
+  </style>
+</head>
+<body>
+  <div id="stage" class="fz-stage"><div class="fz-layer" id="layer"></div></div>
+  <script type="module">
+    import { getTemplate, renderLayer, renderSubtitle } from '/shared/templates.js';
+
+    const sample = '海南康养来博鳌过暖冬AI视频2马币';
+    window.__fontsReady = Promise.all(
+      [700, 800, 900].map((w) => document.fonts.load(`${w} 64px PuHuiTi`, sample))
+    ).then(() => document.fonts.ready);
+
+    const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+    /** spec: { templateId, kind: 'cover'|'body'|'subtitle', lines, subtitle, bilingual } */
+    window.__setLayer = async (spec) => {
+      await window.__fontsReady;
+      const tpl = getTemplate(spec.templateId);
+      const el = document.getElementById('layer');
+      el.innerHTML = spec.kind === 'subtitle'
+        ? renderSubtitle(tpl, spec.subtitle, { bilingual: spec.bilingual })
+        : renderLayer(tpl, spec.kind, spec.lines || []);
+      await document.fonts.ready;
+      await nextFrame();
+      return el.innerHTML.length;
+    };
+    window.__rendererReady = true;
+  </script>
+</body>
+</html>

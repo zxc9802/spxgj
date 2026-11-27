@@ -1,0 +1,581 @@
+import { $, $$, api, sseRequest, toast, icon, setIcon, esc, debounce, ls, setRangeFill, bindSeg, downloadName } from './ui.js';
+
+const SAMPLE_TITLE = '视频号 7 个违规点 收藏避坑';
+const SAMPLE = `很多账号被处罚，不是大问题，而是栽在这些不起眼的细节上：
+1、大量发同质化模板视频，账号会被打上低质标签，推荐持续变少；
+2、箭头、圈图引导点击链接，是审核重点，尽量不要做；
+3、金融投资类内容管控严格，无资质不要分享行情、荐股；
+4、虚构故事、摆拍剧本博流量，一旦核实，直接限流封禁；
+5、利诱式互动引导违规，不要承诺送东西换点赞评论；
+6、任何位置出现二维码、手机号，都属于站外引流；
+7、不要假借平台官方背书来宣传，很容易被判定虚假误导。
+我这里有一份完整的视频号风控避坑手册，评论区扣【手册】，我发给你。`;
+
+let cfg = null;
+let onJobChange = () => {};
+
+const M = {
+  theme: 'sunny',
+  ratio: '9:16',
+  pace: 'normal',
+  autoDur: true,
+  duration: 10,
+  bgm: null,
+  job: null,
+  busy: false,
+  code: '',
+  pv: 'live',
+  playing: true,
+  t: 0,
+  seeking: false,
+  pollTimer: null,
+  editing: false,
+};
+
+export function initMotion(config, { onChange } = {}) {
+  cfg = config;
+  onJobChange = onChange || onJobChange;
+  const d = ls.get('motionDraft', {});
+  if (d.text) $('#mText').value = d.text;
+  if (d.title) $('#mTitle').value = d.title;
+  M.theme = d.theme || 'sunny';
+  M.ratio = d.ratio || '9:16';
+  M.pace = d.pace || 'normal';
+
+  renderThemes();
+  bindRatio();
+  const setPace = bindSeg($('#paceSeg'), (v) => {
+    M.pace = v;
+    onText();
+  });
+  setPace(M.pace, true);
+
+  $('#mText').addEventListener('input', onText);
+  $('#mTitle').addEventListener('input', saveDraft);
+  $('#mSample').addEventListener('click', () => {
+    $('#mTitle').value = SAMPLE_TITLE;
+    $('#mText').value = SAMPLE;
+    onText();
+  });
+
+  const r = $('#mDuration');
+  r.addEventListener('input', () => {
+    M.autoDur = false;
+    $('#mAutoDur').checked = false;
+    M.duration = +r.value;
+    updateDur();
+  });
+  $('#mAutoDur').addEventListener('change', (e) => {
+    M.autoDur = e.target.checked;
+    onText();
+  });
+
+  $('#bgmInput').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    M.bgm = f;
+    renderBgm();
+  });
+  $('#bgmClear').addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    M.bgm = null;
+    renderBgm();
+  });
+
+  $('#mGenerate').addEventListener('click', generate);
+  $('#reviseBtn').addEventListener('click', () => revise($('#reviseInput').value));
+  $('#reviseInput').addEventListener('keydown', (e) => e.key === 'Enter' && !e.isComposing && revise($('#reviseInput').value));
+  $('#reviseChips').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b) revise(b.textContent);
+  });
+  $('#codeCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(M.code);
+      toast('代码已复制', 'ok');
+    } catch {
+      toast('复制失败，请手动选择复制', 'err');
+    }
+  });
+  $('#codeEdit').addEventListener('click', () => toggleEdit(true));
+  $('#codeCancel').addEventListener('click', () => toggleEdit(false));
+  $('#codeApply').addEventListener('click', applyCode);
+  $('#mExport').addEventListener('click', exportVideo);
+
+  initPlayer();
+  onText();
+}
+
+function saveDraft() {
+  ls.set('motionDraft', { text: $('#mText').value, title: $('#mTitle').value, theme: M.theme, ratio: M.ratio, pace: M.pace });
+}
+
+function renderThemes() {
+  const themes = cfg?.motion?.themes || {};
+  $('#themeRow').innerHTML = Object.entries(themes)
+    .map(
+      ([k, t]) => `<button class="theme ${k === M.theme ? 'is-on' : ''}" data-k="${k}">
+        <span class="theme-sw" style="background:${t.gradient};--shape:${t.shape.replace(/[\d.]+\)$/, '0.55)')};--title:${t.title}"></span>${t.name}</button>`
+    )
+    .join('');
+  $$('#themeRow .theme').forEach((b) =>
+    b.addEventListener('click', () => {
+      M.theme = b.dataset.k;
+      $$('#themeRow .theme').forEach((x) => x.classList.toggle('is-on', x === b));
+      $('#mDemo').dataset.theme = M.theme;
+      saveDraft();
+    })
+  );
+  $('#mDemo').dataset.theme = M.theme;
+}
+
+function bindRatio() {
+  const root = $('#mRatioRow');
+  const set = (v) => {
+    M.ratio = v;
+    root.querySelectorAll('button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === v));
+    if (!M.job?.html) setScreen(v);
+    saveDraft();
+  };
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]');
+    if (b) set(b.dataset.v);
+  });
+  set(M.ratio);
+}
+
+function setScreen(ratio) {
+  const s = cfg?.motion?.ratios?.[ratio] || { w: 1080, h: 1920 };
+  const sc = $('#mScreen');
+  sc.style.setProperty('--ar', `${s.w}/${s.h}`);
+  sc.classList.toggle('is-landscape', s.w > s.h);
+  fitFrame(s.w, s.h);
+}
+
+function suggest(text) {
+  const chars = [...text.replace(/\s/g, '')].length;
+  const paras = text.split(/\n+/).filter((l) => l.trim()).length || 1;
+  const gap = cfg?.motion?.pace?.[M.pace] || 0.8;
+  const est = 1.2 + paras * gap + Math.ceil(chars / 240) * 1.6 + 1.6;
+  return Math.min(60, Math.max(6, Math.round(est)));
+}
+
+function onText() {
+  const text = $('#mText').value;
+  $('#mCount').textContent = `${[...text.replace(/\s/g, '')].length} 字`;
+  $('#mParas').textContent = `${text.split(/\n+/).filter((l) => l.trim()).length} 段`;
+  if (M.autoDur) M.duration = suggest(text);
+  updateDur();
+  saveDraft();
+}
+
+function updateDur() {
+  const r = $('#mDuration');
+  r.value = M.duration;
+  setRangeFill(r);
+  $('#mDurVal').textContent = `${M.duration} 秒`;
+}
+
+function renderBgm() {
+  const d = $('#bgmDrop');
+  d.classList.toggle('has-file', !!M.bgm);
+  $('#bgmText').textContent = M.bgm ? M.bgm.name : '选择一段音乐，循环铺满并在结尾淡出';
+  $('#bgmClear').hidden = !M.bgm;
+}
+
+/* ================================================================== */
+/* 生成 / 微调（流式）                                                  */
+/* ================================================================== */
+
+function setBusy(b, text) {
+  M.busy = b;
+  const btn = $('#mGenerate');
+  btn.disabled = b;
+  btn.classList.toggle('is-busy', b);
+  setIcon(btn, b ? 'loader' : 'sparkles');
+  btn.querySelector('span').textContent = b ? text || 'DeepSeek 正在写代码…' : M.job?.html ? '重新生成' : '生成动画';
+  $('#reviseBtn').disabled = b;
+  $$('#reviseChips button').forEach((x) => (x.disabled = b));
+  $('#mExport').disabled = b || M.job?.status === 'rendering';
+  $('#mBusy').hidden = !b;
+  if (b) {
+    $('#mDemo').hidden = true;
+    $('#mFrame').hidden = true;
+    $('#mVideo').hidden = true;
+    $('#mPlayer').hidden = true;
+  }
+}
+
+function resetCode() {
+  M.code = '';
+  $('#codeOut').textContent = '';
+  $('#thinkLine').hidden = true;
+}
+
+function setStep(stage, state = 'active') {
+  const order = ['writing', 'checking', 'fixing', 'done'];
+  const steps = $$('#codeSteps li');
+  const idx = order.indexOf(stage);
+  steps.forEach((li) => {
+    const i = order.indexOf(li.dataset.s);
+    li.classList.remove('is-active', 'is-done', 'is-warn');
+    if (li.dataset.s === 'fixing' && li.hidden) return;
+    if (i < idx) li.classList.add('is-done');
+    else if (i === idx) li.classList.add(state === 'done' ? 'is-done' : state === 'warn' ? 'is-warn' : 'is-active');
+  });
+  const texts = { writing: 'DeepSeek 正在写代码', checking: '正在逐帧检查排版', fixing: '自检发现问题，正在修复', done: '完成' };
+  $('#mBusyText').textContent = texts[stage] || '处理中';
+  $('#mBusySub').textContent = stage === 'checking' ? '按实际排版分页，确保每一页文字都在画面内' : '代码写完立刻在这里播放';
+}
+
+function handleEvent(ev, d) {
+  const pre = $('#codePre');
+  switch (ev) {
+    case 'job':
+      M.job = { ...(M.job || {}), id: d.id, size: d.size, input: { ...(M.job?.input || {}), duration: d.duration } };
+      setScreen(M.ratio);
+      onJobChange(M.job);
+      break;
+    case 'stage':
+      if (d.stage === 'writing' || d.stage === 'fixing') {
+        pre.classList.add('is-streaming');
+        $('#codeSub').textContent = d.stage === 'fixing' ? '自检发现问题，DeepSeek 正在修复' : 'DeepSeek 正在实时编写';
+      } else pre.classList.remove('is-streaming');
+      if (d.stage === 'fixing') $('#codeSteps li[data-s="fixing"]').hidden = false;
+      if (d.stage === 'checking') $('#codeSub').textContent = '正在按实际排版分页并逐帧检查';
+      setStep(d.stage);
+      break;
+    case 'think':
+      if ($('#thinkLine').hidden && !M.code) $('#thinkLine').hidden = false;
+      break;
+    case 'code':
+      $('#thinkLine').hidden = true;
+      M.code += d.text;
+      $('#codeOut').appendChild(document.createTextNode(d.text));
+      if (!M.userScrolled) pre.scrollTop = pre.scrollHeight;
+      break;
+    case 'issues': {
+      const of = d.issues.filter((i) => i.type === 'overflow').length;
+      const ol = d.issues.filter((i) => i.type === 'overlap').length;
+      const rv = d.issues.some((i) => i.type === 'reveal');
+      const msg = [of ? `${of} 处文字超出画面` : '', ol ? `${ol} 处文字重叠` : '', rv ? '段落没有逐段出现' : ''].filter(Boolean).join('、');
+      toast(`自检发现：${msg}，正在自动修复`, 'info');
+      break;
+    }
+    case 'reset':
+      resetCode();
+      break;
+    case 'done':
+      loadMotion(d.job, { fromStream: true });
+      setStep('done', 'done');
+      $('#codeSub').textContent = d.job.qa?.length ? `已完成（仍有 ${d.job.qa.length} 处自检问题，可用「微调」继续优化）` : '已完成，排版自检通过';
+      toast('动画已生成', 'ok');
+      break;
+    case 'error':
+      $('#thinkLine').hidden = true;
+      toast(d.message || '生成失败', 'err', 7000);
+      if (d.job) loadMotion(d.job, { fromStream: true });
+      else setBusy(false);
+      $$('#codeSteps li.is-active').forEach((li) => li.classList.replace('is-active', 'is-warn'));
+      $('#codeSub').textContent = `出错了：${d.message || ''}`;
+      pre.classList.remove('is-streaming');
+      break;
+  }
+}
+
+async function generate() {
+  const text = $('#mText').value.trim();
+  if (!text) {
+    toast('请先输入文字内容', 'err');
+    $('#mText').focus();
+    return;
+  }
+  if (M.job?.html) {
+    // 重新生成会创建新的任务
+  }
+  M.job = null;
+  showCodeCard();
+  resetCode();
+  setStep('writing');
+  setBusy(true);
+  $('#reviseCard').hidden = true;
+  $('#exportBar').hidden = true;
+  $('#mPvSeg').hidden = true;
+  try {
+    await sseRequest(
+      '/api/motion/generate',
+      { text, title: $('#mTitle').value.trim(), duration: M.duration, ratio: M.ratio, theme: M.theme, pace: M.pace },
+      handleEvent
+    );
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    if (M.busy) setBusy(false);
+  }
+}
+
+async function revise(instruction) {
+  const ins = String(instruction || '').trim();
+  if (!ins || !M.job?.id || M.busy) return;
+  $('#reviseInput').value = '';
+  showCodeCard();
+  resetCode();
+  setStep('writing');
+  setBusy(true, '正在按要求修改…');
+  $('#codeSub').textContent = `正在修改：${ins}`;
+  try {
+    await sseRequest(`/api/motion/${M.job.id}/revise`, { instruction: ins }, handleEvent);
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    if (M.busy) setBusy(false);
+  }
+}
+
+function showCodeCard() {
+  const c = $('#codeCard');
+  c.hidden = false;
+  $('#codeSteps li[data-s="fixing"]').hidden = true;
+  toggleEdit(false);
+  const pre = $('#codePre');
+  M.userScrolled = false;
+  pre.onscroll = () => {
+    M.userScrolled = pre.scrollTop + pre.clientHeight < pre.scrollHeight - 40;
+  };
+  c.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+/* ================================================================== */
+/* 载入任务                                                            */
+/* ================================================================== */
+
+export async function openMotionJob(id) {
+  try {
+    const { job } = await api(`/api/jobs/${id}`);
+    const inp = job.input || {};
+    $('#mText').value = inp.text || '';
+    $('#mTitle').value = inp.title || '';
+    M.theme = inp.theme || M.theme;
+    M.ratio = inp.ratio || M.ratio;
+    M.pace = inp.pace || M.pace;
+    M.autoDur = false;
+    $('#mAutoDur').checked = false;
+    M.duration = inp.duration || M.duration;
+    renderThemes();
+    $$('#mRatioRow button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === M.ratio));
+    $$('#paceSeg button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === M.pace));
+    onText();
+    showCodeCard();
+    $('#codeSteps li[data-s="fixing"]').hidden = true;
+    setStep('done', 'done');
+    $('#codeSub').textContent = job.status === 'failed' ? `生成失败：${job.error || ''}` : '已完成';
+    loadMotion(job);
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
+function highlight(code) {
+  let s = esc(code);
+  s = s.replace(/(&lt;!--[\s\S]*?--&gt;|\/\*[\s\S]*?\*\/)/g, '<span class="t-com">$1</span>');
+  s = s.replace(/(&lt;\/?)([a-zA-Z][\w-]*)/g, '$1<span class="t-tag">$2</span>');
+  s = s.replace(/(&quot;[^&]*?&quot;)/g, '<span class="t-str">$1</span>');
+  return s;
+}
+
+function loadMotion(job, { fromStream } = {}) {
+  M.job = job;
+  onJobChange(job);
+  setBusy(false);
+  if (!job.html) {
+    $('#mDemo').hidden = false;
+    return;
+  }
+  M.code = job.html;
+  if (!M.editing) $('#codeOut').innerHTML = highlight(job.html);
+  $('#codePre').classList.remove('is-streaming');
+  $('#codeCopy').hidden = false;
+  $('#codeEdit').hidden = false;
+  $('#reviseCard').hidden = false;
+  $('#exportBar').hidden = false;
+  setScreen(job.input?.ratio || M.ratio);
+  const fr = $('#mFrame');
+  const src = `/motion-page/${job.id}?v=${job.revision || 0}`;
+  if (fr.dataset.src !== src) {
+    fr.dataset.src = src;
+    fr.src = src;
+  }
+  M.dur = job.input?.duration || 10;
+  $('#mDurLabel').textContent = `${M.dur.toFixed(1)}s`;
+  renderExport();
+  setPv(job.final && !fromStream && M.pv === 'final' ? 'final' : 'live');
+  if (job.status === 'rendering') startPolling();
+}
+
+function renderExport() {
+  const j = M.job;
+  if (!j) return;
+  const rendering = j.status === 'rendering';
+  const btn = $('#mExport');
+  btn.disabled = rendering || M.busy;
+  btn.classList.toggle('is-busy', rendering);
+  setIcon(btn, rendering ? 'loader' : 'film');
+  const stale = j.final && j.final.revision !== undefined && j.final.revision !== j.revision;
+  btn.querySelector('span').textContent = rendering ? '渲染中…' : j.final ? (stale ? '重新导出（代码已更新）' : '重新导出') : '导出 MP4';
+  $('#exportProg').hidden = !rendering;
+  const p = Math.round((j.progress || 0) * 100);
+  $('#epFill').style.width = `${p}%`;
+  $('#epText').textContent = rendering ? `${j.message || '渲染中'} ${p}%` : '';
+  const dl = $('#mDownload');
+  dl.hidden = !j.final || rendering;
+  if (j.final) {
+    dl.href = j.final.url;
+    dl.download = downloadName('帧作_文字动画');
+  }
+  $('#mPvSeg').hidden = !j.final;
+  if (j.renderError) toast(j.renderError, 'err', 7000);
+}
+
+function startPolling() {
+  if (M.pollTimer) return;
+  M.pollTimer = setInterval(async () => {
+    if (!M.job?.id) return stopPolling();
+    try {
+      const { job } = await api(`/api/jobs/${M.job.id}`);
+      const was = M.job.status;
+      M.job = job;
+      renderExport();
+      if (job.status !== 'rendering') {
+        stopPolling();
+        if (was === 'rendering' && job.status === 'done') {
+          toast('MP4 导出完成', 'ok');
+          setPv('final');
+        }
+        onJobChange(job);
+      }
+    } catch {}
+  }, 1000);
+}
+function stopPolling() {
+  clearInterval(M.pollTimer);
+  M.pollTimer = null;
+}
+
+async function exportVideo() {
+  if (!M.job?.id) return;
+  try {
+    const fd = new FormData();
+    if (M.bgm) fd.append('bgm', M.bgm, M.bgm.name);
+    const { job } = await api(`/api/motion/${M.job.id}/render`, { method: 'POST', body: fd });
+    M.job = job;
+    renderExport();
+    startPolling();
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
+function toggleEdit(on) {
+  M.editing = on;
+  $('#codePre').hidden = on;
+  $('#codeEditor').hidden = !on;
+  $('#codeEditActions').hidden = !on;
+  $('#codeEdit').hidden = on || !M.code;
+  if (on) {
+    $('#codeEditor').value = M.code;
+    $('#codeEditor').focus();
+  } else if (M.code) $('#codeOut').innerHTML = highlight(M.code);
+}
+
+async function applyCode() {
+  if (!M.job?.id) return;
+  try {
+    const { job } = await api(`/api/motion/${M.job.id}/code`, { method: 'PUT', json: { html: $('#codeEditor').value } });
+    toggleEdit(false);
+    loadMotion(job);
+    toast('代码已应用', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
+/* ================================================================== */
+/* 预览                                                                */
+/* ================================================================== */
+
+function fitFrame(w, h) {
+  const fr = $('#mFrame');
+  const sc = $('#mScreen');
+  const scale = sc.clientWidth / w || 0.3;
+  fr.style.setProperty('--fw', `${w}px`);
+  fr.style.setProperty('--fh', `${h}px`);
+  fr.style.transform = `scale(${scale})`;
+  M.size = { w, h };
+}
+
+function post(msg) {
+  $('#mFrame').contentWindow?.postMessage(msg, '*');
+}
+
+function setPv(mode) {
+  M.pv = mode;
+  $$('#mPvSeg button').forEach((b) => b.classList.toggle('is-on', b.dataset.v === mode));
+  const hasHtml = !!M.job?.html;
+  const final = mode === 'final' && M.job?.final;
+  $('#mDemo').hidden = hasHtml;
+  $('#mFrame').hidden = !hasHtml || final;
+  $('#mPlayer').hidden = !hasHtml || final;
+  const v = $('#mVideo');
+  v.hidden = !final;
+  if (final) {
+    if (v.dataset.src !== M.job.final.url) {
+      v.dataset.src = M.job.final.url;
+      v.src = M.job.final.url;
+    }
+    post({ cmd: 'pause' });
+  } else {
+    v.pause();
+    post({ cmd: M.playing ? 'play' : 'pause' });
+  }
+  $('#mPvLabel').textContent = final ? '成品视频' : hasHtml ? '实时预览' : '样式预览';
+}
+
+function initPlayer() {
+  bindSeg($('#mPvSeg'), (v) => setPv(v));
+  window.addEventListener('message', (e) => {
+    if (e.source !== $('#mFrame').contentWindow) return;
+    const d = e.data || {};
+    if (!d.__motion) return;
+    M.t = d.t;
+    M.dur = d.duration;
+    M.playing = d.playing;
+    $('#mTime').textContent = `${d.t.toFixed(1)}s`;
+    $('#mDurLabel').textContent = `${d.duration.toFixed(1)}s`;
+    if (!M.seeking) {
+      const s = $('#mSeek');
+      s.value = Math.round((d.t / d.duration) * 1000);
+      setRangeFill(s);
+    }
+    setIcon($('#mPlay'), d.playing ? 'pause' : 'play');
+  });
+  $('#mPlay').addEventListener('click', () => post({ cmd: M.playing ? 'pause' : 'play' }));
+  $('#mRestart').addEventListener('click', () => post({ cmd: 'restart' }));
+  const s = $('#mSeek');
+  s.addEventListener('input', () => {
+    M.seeking = true;
+    setRangeFill(s);
+    post({ cmd: 'pause' });
+    post({ cmd: 'seek', t: (s.value / 1000) * (M.dur || 10) });
+  });
+  s.addEventListener('change', () => (M.seeking = false));
+  $('#mFrame').addEventListener('load', () => {
+    if (M.size) fitFrame(M.size.w, M.size.h);
+  });
+  new ResizeObserver(() => M.size && fitFrame(M.size.w, M.size.h)).observe($('#mScreen'));
+}
+
+export function motionCurrentId() {
+  return M.job?.id || null;
+}
