@@ -197,6 +197,7 @@ export const TEMPLATES = [
     id: 'E',
     name: '老王双语口播',
     tagline: '顶部双行黄字 · 白色黑边中英字幕',
+    coverFromBody: true, // 封面预览直接沿用正片首帧的花字
     bilingualDefault: true,
     bodyNote: '从第一帧起全程固定在顶部，两行连起来是一句观点或金句',
     sample: {

@@ -2,7 +2,7 @@ import {
   $, $$, api, toast, icon, hydrateIcons, setIcon, confirmModal, esc, fmtClock, fmtMMSS, fmtEta,
   debounce, ls, setRangeFill, bindSeg, mediaDuration, downloadName, uploadForm,
 } from './ui.js';
-import { TEMPLATES, getTemplate, slotsOf, renderLayer, renderSubtitle, visibleLength, coverSeconds } from '/shared/templates.js?v=speech-speed';
+import { TEMPLATES, getTemplate, slotsOf, renderLayer, renderSubtitle, visibleLength, coverSeconds } from '/shared/templates.js?v=cover-preview';
 import { langOf, countUnits, estimateSpeechSeconds, durationFor, normalizeSpeechSpeed, DUR_MAX, SPARE_WARN } from '/shared/speech.js?v=speech-speed';
 import { loadLibrary, onLibrary, libItems, libItem, saveToLibrary, deleteFromLibrary, libFile } from './library.js';
 
@@ -964,7 +964,7 @@ function renderImportTemplates() {
       S.imp.templateId = b.dataset.id;
       saveImportPrefs();
       grid.querySelectorAll('.tpl').forEach((x) => x.classList.toggle('is-on', x === b));
-      if (S.imp.file) setPv(getTemplate(S.imp.templateId).cover ? 'cover' : 'body');
+      if (S.imp.file) setPv(hasCoverPreview(getTemplate(S.imp.templateId)) ? 'cover' : 'body');
     })
   );
 }
@@ -1108,6 +1108,7 @@ function loadJob(job) {
   S.pv = 'cover';
   $$('#textTabs button').forEach((x) => x.classList.toggle('is-on', x.dataset.tab === 'cover'));
   applyJob(job);
+  if (job.video && getTemplate(S.overlay?.templateId).coverFromBody) setPv('cover');
   onJobChange(job);
 }
 
@@ -1344,7 +1345,7 @@ function coverEndSec() {
 }
 
 function coverLabel() {
-  const h = S.overlay?.coverHold;
+  const h = getTemplate(S.overlay?.templateId).cover ? S.overlay?.coverHold : 'frame';
   return !h || h === 'frame' ? '封面 · 第一帧' : `封面 · 前 ${h} 秒`;
 }
 
@@ -1363,6 +1364,14 @@ function onCoverHoldChange() {
 /** 封面层 HTML：bodyOnCover 的模板在封面期间也显示正片标题 */
 function coverHTML(tpl, tx) {
   return (tpl.bodyOnCover ? renderLayer(tpl, 'body', tx.body) : '') + renderLayer(tpl, 'cover', tx.cover);
+}
+
+function hasCoverPreview(tpl) {
+  return !!(tpl.cover || tpl.coverFromBody);
+}
+
+function bodyHTML(tpl, lines, sub, bilingual) {
+  return renderLayer(tpl, 'body', lines) + renderSubtitle(tpl, sub, { bilingual });
 }
 
 function renderEditor(prevStatus) {
@@ -1423,33 +1432,37 @@ function renderEditor(prevStatus) {
 }
 
 /** 模板卡片：左封面、右正片 */
-function tplCardHTML(t, { cover, body, bg, on }) {
+function tplCardHTML(t, { cover, body, bg, on, firstSub = t.sample.subtitle, bilingual = t.bilingualDefault }) {
   const style = bg ? `style="background-image:url('${bg}')"` : '';
-  const coverFrame = t.cover
-    ? `<div class="tpl-frame" ${style} data-k="${t.coverHold ? `封面 ${t.coverHold}s` : '封面'}"><div class="fz-stage"><div class="fz-layer">${coverHTML(t, { cover, body })}</div></div></div>`
+  const showCover = hasCoverPreview(t);
+  const coverFrame = showCover
+    ? `<div class="tpl-frame" ${style} data-k="${t.coverHold ? `封面 ${t.coverHold}s` : '封面'}"><div class="fz-stage"><div class="fz-layer">${t.coverFromBody ? bodyHTML(t, body, firstSub, bilingual) : coverHTML(t, { cover, body })}</div></div></div>`
     : '';
   return `<button class="tpl ${on ? 'is-on' : ''}" data-id="${t.id}" type="button">
       <div class="tpl-mini">
         ${coverFrame}
-        <div class="tpl-frame${t.cover ? '' : ' is-single'}" ${style} data-k="正片"><div class="fz-stage"><div class="fz-layer">${renderLayer(t, 'body', body)}${renderSubtitle(t, t.sample.subtitle, { bilingual: !!t.bilingualDefault })}</div></div></div>
+        <div class="tpl-frame${showCover ? '' : ' is-single'}" ${style} data-k="正片"><div class="fz-stage"><div class="fz-layer">${bodyHTML(t, body, t.sample.subtitle, t.bilingualDefault)}</div></div></div>
       </div>
       <div class="tpl-info"><span class="tpl-name"><b></b>${t.name}</span><span class="tpl-desc">${t.tagline}</span></div>
     </button>`;
 }
 
 function renderTemplates() {
+  const firstSub = currentSub(0);
+  const { bilingual } = S.overlay.subtitles;
   $('#tplGrid').innerHTML = TEMPLATES.map((t) => {
     const tx = texts(t.id);
     const cover = tx.cover.some((s) => s.trim()) ? tx.cover : t.sample.cover;
     const body = tx.body.some((s) => s.trim()) ? tx.body : t.sample.body;
-    return tplCardHTML(t, { cover, body, bg: S.job?.video?.thumb, on: S.overlay.templateId === t.id });
+    return tplCardHTML(t, { cover, body, bg: S.job?.video?.thumb, on: S.overlay.templateId === t.id, firstSub, bilingual });
   }).join('');
   $$('#tplGrid .tpl').forEach((b) =>
     b.addEventListener('click', () => {
       if (S.overlay.templateId === b.dataset.id) return;
       const prevDefault = getTemplate(S.overlay.templateId).coverHold || 'frame';
       S.overlay.templateId = b.dataset.id;
-      const nextDefault = getTemplate(b.dataset.id).coverHold || 'frame';
+      const tpl = getTemplate(b.dataset.id);
+      const nextDefault = tpl.coverHold || 'frame';
       if (S.overlay.coverHold === prevDefault && nextDefault !== prevDefault) {
         S.overlay.coverHold = nextDefault;
         S.setCoverHold(nextDefault, true);
@@ -1461,13 +1474,16 @@ function renderTemplates() {
       $$('#tplGrid .tpl').forEach((x) => x.classList.toggle('is-on', x === b));
       renderSlots();
       renderSubs();
-      updatePreviewChrome();
+      if (tpl.coverFromBody) setPv('cover');
+      else updatePreviewChrome();
       scheduleSave();
     })
   );
 }
 
-const refreshTplMinis = debounce(renderTemplates, 400);
+const refreshTplMinis = debounce(() => {
+  if (S.job?.video && S.overlay && S.view === 'editor') renderTemplates();
+}, 400);
 
 function renderSlots() {
   const tpl = getTemplate(S.overlay.templateId);
@@ -1505,9 +1521,8 @@ function renderSlots() {
       const cnt = inp.nextElementSibling;
       cnt.textContent = `${len}/${s.max}`;
       cnt.classList.toggle('is-over', len > s.max);
-      if (S.pv !== kind && S.pv !== 'final') setPv(kind, { skipCover: true });
+      if (S.pv !== kind && S.pv !== 'final' && !(tpl.coverFromBody && S.pv === 'cover')) setPv(kind, { skipCover: true });
       updateOverlay(true);
-      refreshTplMinis();
       scheduleSave();
     })
   );
@@ -1585,6 +1600,7 @@ function addSub() {
 
 let saveTimer = null;
 function scheduleSave() {
+  refreshTplMinis();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveOverlay, 700);
 }
@@ -1814,8 +1830,9 @@ function updateLocalPreview() {
 function updatePreviewChrome() {
   const importForm = S.flow === 'import' && S.view === 'form';
   const tpl = getTemplate(importForm ? S.imp.templateId : S.overlay?.templateId);
-  $('#pvSeg button[data-v="cover"]').hidden = !tpl.cover;
-  if (!tpl.cover && S.pv === 'cover') S.pv = 'body';
+  const showCover = hasCoverPreview(tpl);
+  $('#pvSeg button[data-v="cover"]').hidden = !showCover;
+  if (!showCover && S.pv === 'cover') S.pv = 'body';
   if (importForm) return updateLocalPreview();
   const j = S.job;
   const showJob = j && S.view !== 'form';
@@ -1905,14 +1922,14 @@ function updateOverlay(force) {
   const tx = local ? tpl.sample : texts();
   const v = $('#talkVideo');
   let html;
-  if (S.pv === 'cover' || v.currentTime < coverEndSec()) {
+  if ((S.pv === 'cover' && !tpl.coverFromBody) || v.currentTime < coverEndSec()) {
     // 封面期间：和成片一致，只显示封面层（字幕不显示）
     html = coverHTML(tpl, tx);
   } else if (local) {
-    html = renderLayer(tpl, 'body', tx.body) + renderSubtitle(tpl, tpl.sample.subtitle, { bilingual: !!tpl.bilingualDefault });
+    html = bodyHTML(tpl, tx.body, tpl.sample.subtitle, tpl.bilingualDefault);
   } else {
-    const sub = currentSub(v.currentTime);
-    html = renderLayer(tpl, 'body', tx.body) + (sub ? renderSubtitle(tpl, sub, { bilingual: S.overlay.subtitles.bilingual }) : '');
+    const sub = currentSub(S.pv === 'cover' ? 0 : v.currentTime);
+    html = bodyHTML(tpl, tx.body, sub, S.overlay.subtitles.bilingual);
     // 字幕列表高亮
     const idx = sub ? S.overlay.subtitles.items.indexOf(sub) : -1;
     if (idx !== S.curSub) {
