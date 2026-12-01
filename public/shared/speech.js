@@ -1,8 +1,7 @@
 /**
  * 口播时长估算（前端和后端共用同一份代码）
  *
- * 时长 = 字数 ÷ 语速 + 留白。H3 只接受整数秒，所以四舍五入时宁短勿长，
- * 但至少留 MIN_PAD 秒，避免台词说不完。多出来的零头靠提示词让模型放慢、停顿、说完闭嘴。
+ * 前端按字数估算，后端实测配音后再用同一规则计算 H3 的画面时长。
  */
 
 export const LANGS = {
@@ -12,11 +11,11 @@ export const LANGS = {
   ms: { tag: 'Malay', name: 'Bahasa Melayu', unit: 'word', rate: 2.3 },
 };
 
-export const SPEECH_PAD = 0.5; // 目标留白（秒）
-export const MIN_PAD = 0.2; // 最少留白（秒）
 export const DUR_MIN = 4;
 export const DUR_MAX = 30;
-/** 手动时长比文案多出这么多秒时提醒用户 */
+export const H3_AUDIO_MIN = 2;
+export const H3_AUDIO_MAX = 15.08;
+/** 手动画面比预估配音多出这么多秒时提醒用户 */
 export const SPARE_WARN = 1.5;
 
 const PUNCT = /[\s，。！？、,.!?;；:："“”'‘’（）()…—\-]/g;
@@ -39,9 +38,8 @@ export function estimateSpeechSeconds(script, lang = 'zh', rate) {
 
 export function durationFor(sec) {
   if (!sec) return DUR_MIN;
-  let d = Math.round(sec + SPEECH_PAD);
-  if (d < sec + MIN_PAD) d = Math.ceil(sec + MIN_PAD);
-  return Math.min(DUR_MAX, Math.max(DUR_MIN, d));
+  const buffer = Math.max(1.5, sec * 0.08);
+  return Math.min(DUR_MAX, Math.max(DUR_MIN, Math.ceil(sec + buffer)));
 }
 
 export function suggestDuration(script, lang, rate) {

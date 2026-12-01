@@ -1,5 +1,5 @@
 import { $, $$, api, toast, icon, hydrateIcons, confirmModal, esc, relTime } from './ui.js';
-import { initTalk, openTalkJob, talkCurrentId, setTalkFlow } from './talk.js';
+import { initTalk, openTalkJob, talkCurrentId, setTalkFlow } from './talk.js?v=talk-sync';
 import { initMotion, openMotionJob, motionCurrentId, pauseMotionPlayback } from './motion.js';
 import { WORK_PREFIX, rememberWork, forgetWork, hasWork, listWorks } from './work-history.js';
 

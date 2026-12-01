@@ -9,7 +9,7 @@
   <link rel="preload" href="/fonts/AlibabaPuHuiTi-3-55-Regular.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="stylesheet" href="/shared/fonts.css" />
   <link rel="stylesheet" href="/shared/overlay.css" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=talk-sync" />
 </head>
 <body>
   <div class="bg-aura" aria-hidden="true"></div>
@@ -54,7 +54,7 @@
         <div>
           <p class="eyebrow" id="talkEyebrow">MiniMax H3 · 全能参考生视频</p>
           <h1 id="talkTitle">一段文案，生成会说话的口播视频</h1>
-          <p class="lede" id="talkLede">先生成静音画面，再按文案配音并对口型。成片可以添加封面大字、标题和字幕。</p>
+          <p class="lede" id="talkLede">使用上传对白或按文案配音，再按音频实际时长生成画面并对口型。</p>
         </div>
         <ol class="stepper" id="talkStepper">
           <li data-step="form" class="is-active"><span>1</span>素材</li>
@@ -70,7 +70,7 @@
             <span class="card-no">01</span>
             <div>
               <h2>口播文案</h2>
-              <p>这段文字用于单独生成配音</p>
+              <p>选择参考音色和情绪时，按这段文案配音</p>
             </div>
             <div class="seg seg-sm" id="langSeg" role="radiogroup" aria-label="说话语言">
               <button data-v="zh" class="is-on">普通话</button>
@@ -85,7 +85,7 @@
               <span id="scriptCount">0 字</span>
               <span class="dot-sep"></span>
               <span id="scriptEst">预计口播 0 秒</span>
-              <span class="warn-text" id="scriptWarn" hidden>接近或超过 H3 的 30 秒画面上限</span>
+              <span class="warn-text" id="scriptWarn" hidden>接近 30 秒上限，过长的配音请分段生成</span>
             </div>
           </div>
         </article>
@@ -122,7 +122,7 @@
               <input type="file" accept="audio/*,.m4a,.aac,.wav,.mp3" multiple hidden />
               <span class="drop-ic"><i data-icon="mic"></i></span>
               <span class="drop-t">声音</span>
-              <span class="drop-d">用于克隆音色或直接配音<br />音色参考建议 2–15 秒</span>
+              <span class="drop-d">参考音色和情绪，或直接用对白<br />参考录音建议 2–15 秒</span>
             </label>
             <label class="drop" data-kind="images" data-role="scene">
               <input type="file" accept="image/*" multiple hidden />
@@ -164,6 +164,16 @@
 
           <div class="grid-2">
             <div class="field">
+              <label class="switch talk-option"><input type="checkbox" id="h3Audio" aria-describedby="h3AudioHint" /><span class="sw"></span>H3 按上传对白对口型</label>
+              <p class="hint" id="h3AudioHint" hidden>使用标为「直接用对白」的录音，或第一段参考录音。对白合计 2–15.08 秒。</p>
+            </div>
+            <div class="field">
+              <label class="switch talk-option"><input type="checkbox" id="closeUp" checked /><span class="sw"></span>约束为正面近景</label>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
               <span class="label">画面比例</span>
               <div class="ratio-row" id="ratioRow">
                 <button data-v="9:16" class="is-on"><i class="rt" style="--w:9;--h:16"></i>9:16</button>
@@ -186,8 +196,8 @@
 
           <div class="field">
             <div class="label-row">
-              <span class="label">视频时长</span>
-              <label class="chip-toggle"><input type="checkbox" id="autoDur" checked /><span>按文案自动</span></label>
+              <span class="label">画面时长</span>
+              <label class="chip-toggle"><input type="checkbox" id="autoDur" checked /><span>按配音自动</span></label>
               <b class="dur-val" id="durVal">5 秒</b>
             </div>
             <input type="range" id="duration" min="4" max="30" step="1" value="5" class="range" />
@@ -703,6 +713,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/app.js?v=talk-sync"></script>
 </body>
 </html>

@@ -3,13 +3,13 @@ import {
   debounce, ls, setRangeFill, bindSeg, mediaDuration, downloadName, uploadForm,
 } from './ui.js';
 import { TEMPLATES, getTemplate, slotsOf, renderLayer, renderSubtitle, visibleLength, coverSeconds } from '/shared/templates.js';
-import { langOf, countUnits, estimateSpeechSeconds, durationFor, SPARE_WARN } from '/shared/speech.js';
+import { langOf, countUnits, estimateSpeechSeconds, durationFor, DUR_MAX, SPARE_WARN } from '/shared/speech.js?v=talk-sync';
 import { loadLibrary, onLibrary, libItems, libItem, saveToLibrary, deleteFromLibrary, libFile } from './library.js';
 
 const MAX = { images: 9, audios: 3, total: 12 };
 const ROLE_OPTS = [['person', '人物 · 主讲'], ['scene', '场景'], ['style', '风格参考']];
 const LIB_LABEL = { person: '人物', voice: '声音', scene: '场景' };
-const AUDIO_OPTS = [['voice', '克隆音色'], ['dialogue', '直接用对白'], ['bgm', '背景音乐']];
+const AUDIO_OPTS = [['voice', '参考音色和情绪'], ['dialogue', '直接用对白'], ['bgm', '背景音乐']];
 const ACTIVE = new Set(['preparing', 'submitting', 'generating', 'downloading', 'dubbing', 'lipsync', 'analyzing', 'composing', 'cutting']);
 const PRE_VIDEO = new Set(['preparing', 'submitting', 'generating', 'downloading']);
 
@@ -23,6 +23,8 @@ const S = {
   ratio: '9:16',
   res: '768P',
   autoDur: true,
+  h3Audio: false,
+  closeUp: true,
   duration: 5,
   promptCustom: false,
   skillsLoaded: false,
@@ -65,6 +67,8 @@ export function initTalk(config, { onChange, onFlow } = {}) {
   S.ratio = draft.ratio || '9:16';
   S.res = draft.res || '768P';
   S.style = draft.style || 'walk';
+  S.h3Audio = draft.h3Audio === true;
+  S.closeUp = draft.closeUp !== false;
 
   const setLang = bindSeg($('#langSeg'), (v) => {
     S.lang = v;
@@ -101,6 +105,25 @@ export function initTalk(config, { onChange, onFlow } = {}) {
     S.autoDur = e.target.checked;
     onScript();
   });
+  const h3Audio = $('#h3Audio');
+  const closeUp = $('#closeUp');
+  if (h3Audio) {
+    h3Audio.checked = S.h3Audio;
+    $('#h3AudioHint').hidden = !S.h3Audio;
+    h3Audio.addEventListener('change', (e) => {
+      S.h3Audio = e.target.checked;
+      $('#h3AudioHint').hidden = !S.h3Audio;
+      onScript();
+    });
+  }
+  if (closeUp) {
+    closeUp.checked = S.closeUp;
+    closeUp.addEventListener('change', (e) => {
+      S.closeUp = e.target.checked;
+      saveDraft();
+      refreshPrompt();
+    });
+  }
 
   // 上传
   $$('.drop[data-kind]').forEach((drop) => {
@@ -236,7 +259,8 @@ function bindRatio(root, onChange) {
 }
 
 function saveDraft() {
-  ls.set('talkDraft', { script: $('#script').value, extra: $('#extra').value, lang: S.lang, ratio: S.ratio, res: S.res, style: S.style });
+  ls.set('talkDraft', { script: $('#script').value, extra: $('#extra').value, lang: S.lang, ratio: S.ratio,
+    res: S.res, style: S.style, h3Audio: S.h3Audio, closeUp: S.closeUp });
 }
 
 /* ================================================================== */
@@ -247,10 +271,15 @@ function saveDraft() {
  * 当前用的是哪个声音、有没有实测语速
  * 使用现成对白时，口播时长按已上传音频计算
  */
+function dialogueAssets() {
+  const dialogue = S.assets.filter((a) => a.mode === 'dialogue');
+  if (dialogue.length || !S.h3Audio) return dialogue;
+  return S.assets.filter((a) => a.mode === 'voice').slice(0, 1);
+}
+
 function voiceInfo() {
-  const auds = S.assets.filter((a) => a.kind === 'audios');
-  if (auds.some((a) => a.mode === 'dialogue')) return { dialogue: true, key: '' };
-  const v = auds.find((a) => a.mode === 'voice');
+  if (S.h3Audio || dialogueAssets().length) return { dialogue: true, key: '' };
+  const v = S.assets.find((a) => a.mode === 'voice');
   const key = v ? v.hash || '' : 'default';
   const r = key ? S.voices?.[key]?.[S.lang] : null;
   return { key, custom: !!v, rate: r?.rate || 0, samples: r?.samples || 0 };
@@ -258,7 +287,7 @@ function voiceInfo() {
 
 function speechSeconds(text) {
   const voice = voiceInfo();
-  if (voice.dialogue) return S.assets.filter((a) => a.mode === 'dialogue').reduce((total, a) => total + (a.duration || 0), 0);
+  if (voice.dialogue) return dialogueAssets().reduce((total, a) => total + (a.duration || 0), 0);
   return estimateSpeechSeconds(text, S.lang, voice.rate);
 }
 
@@ -276,8 +305,8 @@ function onScript() {
     est.textContent += `（按${who}实测语速 ${vi.rate.toFixed(1)} ${word ? '词' : '字'}/秒）`;
     est.title = `根据最近 ${vi.samples} 条成片的听写结果算出`;
   } else est.title = '';
-  $('#scriptWarn').hidden = sec <= 29;
-  if (S.autoDur) S.duration = vi.dialogue ? Math.min(30, Math.max(4, Math.ceil(sec))) : durationFor(sec);
+  $('#scriptWarn').hidden = sec <= DUR_MAX - 1;
+  if (S.autoDur) S.duration = durationFor(sec);
   updateDuration();
   saveDraft();
 }
@@ -290,12 +319,12 @@ function updateDuration() {
   const w = $('#durWarn');
   const sec = speechSeconds($('#script').value);
   const spare = S.duration - sec;
-  if (sec && !S.autoDur && spare > SPARE_WARN) {
+  if (!S.autoDur && sec && S.duration < durationFor(sec)) {
+    w.hidden = false;
+    w.textContent = '所选时长偏短，提交 H3 前会按实际配音加长画面，最多 30 秒';
+  } else if (sec && !S.autoDur && spare > SPARE_WARN) {
     w.hidden = false;
     w.textContent = `静音画面预计比配音长 ${spare.toFixed(1)} 秒，对口型前会按配音时长截取画面`;
-  } else if (sec && spare < 0) {
-    w.hidden = false;
-    w.textContent = `静音画面预计比配音短 ${(-spare).toFixed(1)} 秒，结尾会补足画面以保留完整配音`;
   } else w.hidden = true;
   refreshPrompt();
 }
@@ -663,6 +692,8 @@ function formMeta() {
     style: S.style,
     duration: S.duration,
     autoDuration: String(S.autoDur),
+    h3Audio: String(S.h3Audio),
+    closeUp: String(S.closeUp),
   };
 }
 
@@ -704,8 +735,12 @@ async function loadSkills() {
 async function submit() {
   const meta = formMeta();
   const used = ordered();
-  const dialogue = used.some((a) => a.mode === 'dialogue');
+  const dialogue = dialogueAssets().length > 0;
   const voice = used.find((a) => a.mode === 'voice');
+  if (S.h3Audio && !dialogue) {
+    toast('请上传一段录好的对白，供 H3 对口型', 'err');
+    return;
+  }
   if (!meta.script && !dialogue) {
     toast('请填写口播文案，或上传音频并选择「直接用对白」', 'err');
     $('#script').focus();
@@ -1154,10 +1189,17 @@ const STAGES = [
   { k: 'queued', t: '排队等待', d: '等待算力' },
   { k: 'running', t: '生成静音画面', d: '提示词优化 → 生成 → 上传' },
   { k: 'download', t: '下载视频', d: '保存到本地' },
-  { k: 'dubbing', t: '准备配音', d: '按文案合成，或使用上传的对白' },
   { k: 'lipsync', t: '对口型', d: '用配音校准人物口型' },
   { k: 'analyze', t: 'AI 识别花字', d: 'Gemini 看完视频，写封面、标题与字幕' },
 ];
+const DUBBING_STAGE = { k: 'dubbing', t: '准备配音', d: '按文案合成，或使用上传的对白' };
+const VOICE_FIRST_STAGES = STAGES.toSpliced(1, 0, DUBBING_STAGE);
+const DUB_AFTER_VIDEO_STAGES = STAGES.toSpliced(STAGES.findIndex((s) => s.k === 'lipsync'), 0, DUBBING_STAGE);
+const H3_AUDIO_STAGES = VOICE_FIRST_STAGES.map((s) => ({
+  dubbing: { ...s, t: '测量对白', d: '读取上传录音的实际时长' },
+  running: { ...s, t: 'H3 生成画面并对口型', d: '按上传对白生成唇部动作' },
+  lipsync: { ...s, t: '封装上传对白', d: '将对白和 H3 画面合成' },
+}[s.k] || s));
 const IMPORT_STAGES = [
   { k: 'download', t: '导入视频', d: '转码并保存' },
   { k: 'analyze', t: 'AI 识别花字', d: 'Gemini 看完视频，写封面、标题与字幕' },
@@ -1176,7 +1218,7 @@ function stageIndex(job, stages) {
     if (job.video) return stages.length - 1;
     if (job.dubStage) return stages.findIndex((s) => s.k === job.dubStage);
     if (job.taskId) return stages.findIndex((s) => s.k === (job.h3?.status === 'running' ? 'running' : job.h3?.status === 'queued' ? 'queued' : 'moderating'));
-    return job.prompt ? 1 : 0;
+    return stages.findIndex((s) => s.k === (job.prompt ? 'submit' : 'prep'));
   }
   return stages.findIndex((s) => s.k === k);
 }
@@ -1185,7 +1227,8 @@ function renderProgress() {
   const j = S.job;
   if (!j) return;
   const stages = j.imported ? (j.input?.useAI === false ? IMPORT_STAGES.slice(0, 1) : IMPORT_STAGES)
-    : j.input?.postDub ? STAGES : STAGES.filter((s) => !['dubbing', 'lipsync'].includes(s.k));
+    : j.input?.h3Audio ? H3_AUDIO_STAGES : j.input?.speechFirst ? VOICE_FIRST_STAGES
+    : j.input?.postDub ? DUB_AFTER_VIDEO_STAGES : STAGES.filter((s) => s.k !== 'lipsync');
   const cur = stageIndex(j, stages);
   const failed = j.status === 'failed' || j.status === 'cancelled';
   $('#timeline').innerHTML = stages
@@ -1215,10 +1258,13 @@ function renderProgress() {
   const titles = {
     preparing: ['正在处理素材', '压缩图片并准备参考音色'],
     submitting: ['正在提交任务', '把素材和提示词发送给 MiniMax H3'],
-    generating: ['正在生成视频', j.input?.postDub ? 'MiniMax H3 正在生成静音画面' : 'MiniMax H3 正在生成口播视频'],
+    generating: ['正在生成视频', j.input?.speechDuration
+      ? `${j.input.speechDuration.toFixed(1)} 秒配音，正在生成 ${j.input.duration} 秒画面`
+      : j.input?.postDub ? 'MiniMax H3 正在生成静音画面' : 'MiniMax H3 正在生成口播视频'],
     downloading: [j.imported ? '正在导入视频' : '正在下载视频', '马上就好'],
-    dubbing: ['正在准备配音', '配音完成后会自动对口型'],
-    lipsync: ['正在对口型', '正在让人物口型匹配配音'],
+    dubbing: j.input?.h3Audio ? ['正在测量对白', '按录音的实际时长生成画面']
+      : ['正在准备配音', j.input?.speechFirst && !j.taskId ? '配音完成后按实际时长生成画面' : '配音完成后会自动对口型'],
+    lipsync: j.input?.h3Audio ? ['正在封装上传对白', '将原录音和 H3 画面合成'] : ['正在对口型', '正在让人物口型匹配配音'],
     analyzing: ['AI 正在识别花字', 'Gemini 正在观看视频'],
     failed: j.imported ? ['处理失败', '可以返回重新上传'] : ['生成失败', '可以返回修改后重新提交'],
     cancelled: ['任务已取消', '可以返回修改后重新提交'],
