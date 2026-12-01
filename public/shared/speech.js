@@ -22,6 +22,11 @@ const PUNCT = /[\s，。！？、,.!?;；:："“”'‘’（）()…—\-]/g;
 
 export const langOf = (lang) => LANGS[lang] || LANGS.zh;
 
+export function normalizeSpeechSpeed(value) {
+  const speed = Number(value);
+  return Number.isFinite(speed) ? Math.min(15, Math.max(10, Math.round(speed * 10))) / 10 : 1;
+}
+
 /** 文案的字数（中文、粤语按字，英文、马来文按词），不算标点 */
 export function countUnits(script, lang = 'zh') {
   const s = String(script || '').trim();
@@ -42,6 +47,6 @@ export function durationFor(sec) {
   return Math.min(DUR_MAX, Math.max(DUR_MIN, Math.ceil(sec + buffer)));
 }
 
-export function suggestDuration(script, lang, rate) {
-  return durationFor(estimateSpeechSeconds(script, lang, rate));
+export function suggestDuration(script, lang, rate, speed = 1) {
+  return durationFor(estimateSpeechSeconds(script, lang, rate) / speed);
 }

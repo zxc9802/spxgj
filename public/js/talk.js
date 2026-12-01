@@ -2,8 +2,8 @@ import {
   $, $$, api, toast, icon, hydrateIcons, setIcon, confirmModal, esc, fmtClock, fmtMMSS, fmtEta,
   debounce, ls, setRangeFill, bindSeg, mediaDuration, downloadName, uploadForm,
 } from './ui.js';
-import { TEMPLATES, getTemplate, slotsOf, renderLayer, renderSubtitle, visibleLength, coverSeconds } from '/shared/templates.js';
-import { langOf, countUnits, estimateSpeechSeconds, durationFor, DUR_MAX, SPARE_WARN } from '/shared/speech.js?v=talk-sync';
+import { TEMPLATES, getTemplate, slotsOf, renderLayer, renderSubtitle, visibleLength, coverSeconds } from '/shared/templates.js?v=speech-speed';
+import { langOf, countUnits, estimateSpeechSeconds, durationFor, normalizeSpeechSpeed, DUR_MAX, SPARE_WARN } from '/shared/speech.js?v=speech-speed';
 import { loadLibrary, onLibrary, libItems, libItem, saveToLibrary, deleteFromLibrary, libFile } from './library.js';
 
 const MAX = { images: 9, audios: 3, total: 12 };
@@ -23,6 +23,7 @@ const S = {
   ratio: '9:16',
   res: '768P',
   autoDur: true,
+  speechSpeed: 1,
   h3Audio: false,
   closeUp: true,
   duration: 5,
@@ -67,6 +68,7 @@ export function initTalk(config, { onChange, onFlow } = {}) {
   S.ratio = draft.ratio || '9:16';
   S.res = draft.res || '768P';
   S.style = draft.style || 'walk';
+  S.speechSpeed = normalizeSpeechSpeed(draft.speechSpeed);
   S.h3Audio = draft.h3Audio === true;
   S.closeUp = draft.closeUp !== false;
 
@@ -94,6 +96,12 @@ export function initTalk(config, { onChange, onFlow } = {}) {
     refreshPrompt();
   });
 
+  const speed = $('#speechSpeed');
+  speed.value = S.speechSpeed;
+  speed.addEventListener('input', () => {
+    S.speechSpeed = Number(speed.value);
+    onScript();
+  });
   const dur = $('#duration');
   dur.addEventListener('input', () => {
     S.autoDur = false;
@@ -260,7 +268,7 @@ function bindRatio(root, onChange) {
 
 function saveDraft() {
   ls.set('talkDraft', { script: $('#script').value, extra: $('#extra').value, lang: S.lang, ratio: S.ratio,
-    res: S.res, style: S.style, h3Audio: S.h3Audio, closeUp: S.closeUp });
+    res: S.res, style: S.style, h3Audio: S.h3Audio, closeUp: S.closeUp, speechSpeed: S.speechSpeed });
 }
 
 /* ================================================================== */
@@ -287,8 +295,9 @@ function voiceInfo() {
 
 function speechSeconds(text) {
   const voice = voiceInfo();
-  if (voice.dialogue) return dialogueAssets().reduce((total, a) => total + (a.duration || 0), 0);
-  return estimateSpeechSeconds(text, S.lang, voice.rate);
+  const base = voice.dialogue ? dialogueAssets().reduce((total, a) => total + (a.duration || 0), 0)
+    : estimateSpeechSeconds(text, S.lang, voice.rate);
+  return base / S.speechSpeed;
 }
 
 function onScript() {
@@ -302,9 +311,14 @@ function onScript() {
   est.textContent = `${vi.dialogue ? '现成对白' : '预计口播'} ${sec ? sec.toFixed(1) : 0} 秒`;
   if (vi.rate && sec) {
     const who = vi.custom ? '这个声音' : '默认音色';
-    est.textContent += `（按${who}实测语速 ${vi.rate.toFixed(1)} ${word ? '词' : '字'}/秒）`;
+    est.textContent += `（${who}实测基准 ${vi.rate.toFixed(1)} ${word ? '词' : '字'}/秒）`;
     est.title = `根据最近 ${vi.samples} 条成片的听写结果算出`;
   } else est.title = '';
+  const speedText = `${S.speechSpeed.toFixed(1)}×`;
+  const speed = $('#speechSpeed');
+  $('#speechSpeedVal').value = speedText;
+  speed.setAttribute('aria-valuetext', speedText);
+  setRangeFill(speed);
   $('#scriptWarn').hidden = sec <= DUR_MAX - 1;
   if (S.autoDur) S.duration = durationFor(sec);
   updateDuration();
@@ -691,6 +705,7 @@ function formMeta() {
     audioModes: JSON.stringify(o.filter((a) => a.kind === 'audios').map((a) => a.mode)),
     style: S.style,
     duration: S.duration,
+    speechSpeed: S.speechSpeed,
     autoDuration: String(S.autoDur),
     h3Audio: String(S.h3Audio),
     closeUp: String(S.closeUp),

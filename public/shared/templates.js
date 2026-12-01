@@ -131,9 +131,9 @@ export const TEMPLATES = [
       ],
     },
     subtitle: {
-      top: 85.6,
-      main: { size: 4.5, fill: '#FFE51A', stroke: BLACK, sw: 0.42, weight: 800 },
-      trans: { size: 3.7, fill: '#FFE51A', stroke: BLACK, sw: 0.36, weight: 700 },
+      bottom: 15.2,
+      main: { size: 5.2, fill: '#FFE51A', stroke: BLACK, sw: 0.54, weight: 800, lh: 1 },
+      trans: { size: 4.95, fill: '#FFE51A', stroke: BLACK, sw: 0.44, weight: 700, lh: 1.06 },
     },
   },
   {
@@ -337,7 +337,8 @@ export function renderSubtitle(tpl, sub, { bilingual = false } = {}) {
   const translation = bilingual ? (sub.trans || '').trim() : '';
   const separate = s.transCenter != null;
   const trans = translation ? lineHTML(translation, s.trans, tpl.hl, { fit: false, wrap: true, maxW: separate ? 88 : 86 }) : '';
-  return `<div class="fz-block fz-sub" style="top:${s.top}cqh">${main}${separate ? '' : trans}</div>` +
+  const position = s.bottom == null ? `top:${s.top}cqh` : `bottom:${s.bottom}cqh`;
+  return `<div class="fz-block fz-sub" style="${position}">${main}${separate ? '' : trans}</div>` +
     (separate && trans ? `<div class="fz-block fz-sub is-center" style="top:${s.transCenter}cqh">${trans}</div>` : '');
 }
 
