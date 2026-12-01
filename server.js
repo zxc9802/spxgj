@@ -49,6 +49,7 @@ const publicJob = (j) => (j?.kind === 'motion' ? motion.publicMotion(j) : j);
 app.get('/api/config', (req, res) => {
   res.json({
     keys: { h3: !!config.h3.apiKey, fal: !!config.fal.key },
+    defaultDubbingVoice: !!config.dubbing.speakerUrl,
     models: { h3: config.h3.model, vision: config.fal.visionModel, code: config.fal.codeModel },
     h3Base: config.h3.baseUrl,
     langs: Object.fromEntries(Object.entries(LANGS).map(([k, v]) => [k, { name: v.name, unit: v.unit, rate: v.rate }])),
@@ -78,7 +79,7 @@ app.delete(
   wrap(async (req, res) => {
     const j = store.get(req.params.id);
     if (!j) return res.status(404).json({ error: '任务不存在' });
-    if (['composing', 'cutting', 'rendering', 'preparing', 'submitting'].includes(j.status)) throw new Error('任务处理中，暂时不能删除');
+    if (['composing', 'cutting', 'rendering', 'preparing', 'submitting', 'downloading', 'dubbing', 'lipsync'].includes(j.status)) throw new Error('任务处理中，暂时不能删除');
     if (j.kind === 'talk') talk.removeTalkFiles(j.id);
     else motion.removeMotionFiles(j.id);
     store.remove(j.id);

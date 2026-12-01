@@ -113,7 +113,7 @@ function refreshCount() {
   if ($('#drawer').classList.contains('is-open')) renderDrawer();
 }
 
-const PENDING = new Set(['preparing', 'submitting', 'generating', 'downloading', 'analyzing', 'composing', 'cutting', 'rendering']);
+const PENDING = new Set(['preparing', 'submitting', 'generating', 'downloading', 'dubbing', 'lipsync', 'analyzing', 'composing', 'cutting', 'rendering']);
 let syncingWorks;
 function syncPendingWorks() {
   if (syncingWorks) return;
@@ -148,6 +148,8 @@ const STATUS = {
   submitting: ['提交中', 's-run'],
   generating: ['生成中', 's-run'],
   downloading: ['下载中', 's-run'],
+  dubbing: ['配音中', 's-run'],
+  lipsync: ['对口型中', 's-run'],
   analyzing: ['AI 识别中', 's-run'],
   composing: ['合成中', 's-run'],
   cutting: ['剪辑中', 's-run'],

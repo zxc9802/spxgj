@@ -54,7 +54,7 @@
         <div>
           <p class="eyebrow" id="talkEyebrow">MiniMax H3 · 全能参考生视频</p>
           <h1 id="talkTitle">一段文案，生成会说话的口播视频</h1>
-          <p class="lede" id="talkLede">上传人物照片、声音和动作参考，AI 生成口播；再由 Gemini 读完视频，自动写好封面大字、标题花字和字幕。</p>
+          <p class="lede" id="talkLede">先生成静音画面，再按文案配音并对口型。成片可以添加封面大字、标题和字幕。</p>
         </div>
         <ol class="stepper" id="talkStepper">
           <li data-step="form" class="is-active"><span>1</span>素材</li>
@@ -70,7 +70,7 @@
             <span class="card-no">01</span>
             <div>
               <h2>口播文案</h2>
-              <p>人物会逐字说出这段话</p>
+              <p>这段文字用于单独生成配音</p>
             </div>
             <div class="seg seg-sm" id="langSeg" role="radiogroup" aria-label="说话语言">
               <button data-v="zh" class="is-on">普通话</button>
@@ -85,7 +85,7 @@
               <span id="scriptCount">0 字</span>
               <span class="dot-sep"></span>
               <span id="scriptEst">预计口播 0 秒</span>
-              <span class="warn-text" id="scriptWarn" hidden>超过 30 秒上限，建议精简</span>
+              <span class="warn-text" id="scriptWarn" hidden>接近或超过 H3 的 30 秒画面上限</span>
             </div>
           </div>
         </article>
@@ -122,7 +122,7 @@
               <input type="file" accept="audio/*,.m4a,.aac,.wav,.mp3" multiple hidden />
               <span class="drop-ic"><i data-icon="mic"></i></span>
               <span class="drop-t">声音</span>
-              <span class="drop-d">克隆音色<br />2~15 秒清晰人声</span>
+              <span class="drop-d">用于克隆音色或直接配音<br />音色参考建议 2–15 秒</span>
             </label>
             <label class="drop" data-kind="images" data-role="scene">
               <input type="file" accept="image/*" multiple hidden />
@@ -205,7 +205,7 @@
                   <button class="link-btn" id="promptReset" hidden>恢复自动</button>
                 </div>
                 <textarea id="promptBox" class="mono" rows="7" spellcheck="false"></textarea>
-                <p class="hint">素材标签 <code>&lt;Picture 1&gt;</code> <code>&lt;Video 1&gt;</code> <code>&lt;Audio 1&gt;</code> 按上传顺序编号；台词放在 <code>&lt;d&gt;[Chinese] …&lt;/d&gt;</code> 中。手动修改后将使用你的版本。</p>
+                <p class="hint">图片按 <code>&lt;Picture 1&gt;</code> 等编号引用。这里控制静音画面，配音使用上方的口播文案或已上传对白。</p>
               </div>
               <div class="grid-2">
                 <div class="field">
@@ -216,7 +216,6 @@
                 </div>
                 <div class="field toggles">
                   <label class="switch"><input type="checkbox" id="watermark" /><span class="sw"></span>添加 AIGC 水印</label>
-                  <label class="switch"><input type="checkbox" id="muteAudio" /><span class="sw"></span>成片静音（去掉音轨）</label>
                 </div>
               </div>
             </div>

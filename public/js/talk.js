@@ -10,8 +10,7 @@ const MAX = { images: 9, audios: 3, total: 12 };
 const ROLE_OPTS = [['person', '人物 · 主讲'], ['scene', '场景'], ['style', '风格参考']];
 const LIB_LABEL = { person: '人物', voice: '声音', scene: '场景' };
 const AUDIO_OPTS = [['voice', '克隆音色'], ['dialogue', '直接用对白'], ['bgm', '背景音乐']];
-const TAG = { images: 'Picture', audios: 'Audio' };
-const ACTIVE = new Set(['preparing', 'submitting', 'generating', 'downloading', 'analyzing', 'composing', 'cutting']);
+const ACTIVE = new Set(['preparing', 'submitting', 'generating', 'downloading', 'dubbing', 'lipsync', 'analyzing', 'composing', 'cutting']);
 const PRE_VIDEO = new Set(['preparing', 'submitting', 'generating', 'downloading']);
 
 let cfg = null;
@@ -246,7 +245,7 @@ function saveDraft() {
 
 /**
  * 当前用的是哪个声音、有没有实测语速
- * 「直接用对白」时台词不是逐字念文案，不估时长、不提醒
+ * 使用现成对白时，口播时长按已上传音频计算
  */
 function voiceInfo() {
   const auds = S.assets.filter((a) => a.kind === 'audios');
@@ -258,7 +257,9 @@ function voiceInfo() {
 }
 
 function speechSeconds(text) {
-  return estimateSpeechSeconds(text, S.lang, voiceInfo().rate);
+  const voice = voiceInfo();
+  if (voice.dialogue) return S.assets.filter((a) => a.mode === 'dialogue').reduce((total, a) => total + (a.duration || 0), 0);
+  return estimateSpeechSeconds(text, S.lang, voice.rate);
 }
 
 function onScript() {
@@ -269,14 +270,14 @@ function onScript() {
   const n = word ? countUnits(text, S.lang) : [...text.replace(/\s/g, '')].length;
   $('#scriptCount').textContent = `${n} ${word ? '词' : '字'}`;
   const est = $('#scriptEst');
-  est.textContent = `预计口播 ${sec ? sec.toFixed(1) : 0} 秒`;
+  est.textContent = `${vi.dialogue ? '现成对白' : '预计口播'} ${sec ? sec.toFixed(1) : 0} 秒`;
   if (vi.rate && sec) {
     const who = vi.custom ? '这个声音' : '默认音色';
     est.textContent += `（按${who}实测语速 ${vi.rate.toFixed(1)} ${word ? '词' : '字'}/秒）`;
     est.title = `根据最近 ${vi.samples} 条成片的听写结果算出`;
   } else est.title = '';
   $('#scriptWarn').hidden = sec <= 29;
-  if (S.autoDur) S.duration = durationFor(sec);
+  if (S.autoDur) S.duration = vi.dialogue ? Math.min(30, Math.max(4, Math.ceil(sec))) : durationFor(sec);
   updateDuration();
   saveDraft();
 }
@@ -286,17 +287,15 @@ function updateDuration() {
   r.value = S.duration;
   setRangeFill(r);
   $('#durVal').textContent = `${S.duration} 秒`;
-  // 手动拖长了：多出来的时间模型会自己编话填
   const w = $('#durWarn');
-  const text = $('#script').value.trim();
-  const sec = text && !voiceInfo().dialogue ? speechSeconds(text) : 0;
+  const sec = speechSeconds($('#script').value);
   const spare = S.duration - sec;
   if (sec && !S.autoDur && spare > SPARE_WARN) {
     w.hidden = false;
-    w.textContent = `比文案预计多出 ${spare.toFixed(1)} 秒，模型可能会加话（成片会自动校对：结尾多出的话会剪掉，中间加的话会标出来）`;
+    w.textContent = `静音画面预计比配音长 ${spare.toFixed(1)} 秒，对口型前会按配音时长截取画面`;
   } else if (sec && spare < 0) {
     w.hidden = false;
-    w.textContent = `比文案预计少 ${(-spare).toFixed(1)} 秒，可能说不完或语速偏快`;
+    w.textContent = `静音画面预计比配音短 ${(-spare).toFixed(1)} 秒，结尾会补足画面以保留完整配音`;
   } else w.hidden = true;
   refreshPrompt();
 }
@@ -373,8 +372,7 @@ function addFiles(kind, files, role, lib = null) {
     if (kind !== 'images') {
       mediaDuration(a.url, kind).then(({ duration }) => {
         a.duration = duration;
-        if (duration < 2) toast(`「${file.name}」不足 2 秒，H3 要求参考素材至少 2 秒`, 'err');
-        else if (duration > 15.08) toast(`「${file.name}」超过 15 秒，提交时会自动截取前 15 秒`, 'info');
+        onScript();
         renderAssets();
       });
       // 和服务端一样按文件内容认声音，用来查这个声音的实测语速
@@ -412,14 +410,15 @@ function removeAsset(id) {
   onScript();
 }
 
-/** 提交顺序：图片 → 音频；与 H3 里的 <Picture n>/<Audio n> 编号一致 */
+/** 图片按顺序对应 H3 的 <Picture n>，音频按顺序交给后期。 */
 function ordered() {
   return ['images', 'audios'].flatMap((k) => S.assets.filter((a) => a.kind === k));
 }
 
 function assetHTML(a, n) {
-  const tag = `&lt;${TAG[a.kind]} ${n}&gt;`;
-  const dur = a.duration ? `<span class="asset-dur ${a.duration < 2 || a.duration > 15.08 ? 'is-warn' : ''}">${a.duration.toFixed(1)}s</span>` : '';
+  const tag = a.kind === 'images' ? `&lt;Picture ${n}&gt;` : `音频 ${n}`;
+  const shortReference = a.mode === 'voice' && a.duration < 2;
+  const dur = a.duration ? `<span class="asset-dur ${shortReference ? 'is-warn' : ''}">${a.duration.toFixed(1)}s</span>` : '';
   let media = '';
   let opts = [];
   let val = '';
@@ -663,7 +662,7 @@ function formMeta() {
     audioModes: JSON.stringify(o.filter((a) => a.kind === 'audios').map((a) => a.mode)),
     style: S.style,
     duration: S.duration,
-    voiceKey: voiceInfo().key,
+    autoDuration: String(S.autoDur),
   };
 }
 
@@ -704,23 +703,23 @@ async function loadSkills() {
 
 async function submit() {
   const meta = formMeta();
-  if (!meta.script && !S.assets.length) {
-    toast('请先填写口播文案，或上传至少一个素材', 'err');
+  const used = ordered();
+  const dialogue = used.some((a) => a.mode === 'dialogue');
+  const voice = used.find((a) => a.mode === 'voice');
+  if (!meta.script && !dialogue) {
+    toast('请填写口播文案，或上传音频并选择「直接用对白」', 'err');
     $('#script').focus();
     return;
   }
-  const used = ordered();
-  const short = used.find((a) => a.kind !== 'images' && a.duration && a.duration < 2);
-  if (short) {
-    toast(`「${short.file.name}」不足 2 秒，请换一段`, 'err');
+  if (!dialogue && !voice && !cfg?.defaultDubbingVoice) {
+    toast('请先上传一段参考音色', 'err');
     return;
   }
-  // 没有人物照 / 声音也允许生成，只提醒
-  const missing = [
-    !used.some((a) => a.kind === 'images' && a.role === 'person') ? '人物照片（会由 AI 生成主讲人形象）' : '',
-    !used.some((a) => a.kind === 'audios' && a.mode !== 'bgm') ? '声音（会使用 AI 默认音色）' : '',
-  ].filter(Boolean);
-  if (missing.length) toast(`提示：没有上传${missing.join('、')}`, 'info', 5500);
+  if (!dialogue && voice?.duration > 0 && voice.duration < 2) {
+    toast(`参考音色「${voice.file.name}」至少需要 2 秒`, 'err');
+    return;
+  }
+  if (!used.some((a) => a.kind === 'images' && a.role === 'person')) toast('未上传人物照片，将由 AI 生成主讲人形象', 'info');
   const btn = $('#talkSubmit');
   btn.disabled = true;
   btn.classList.add('is-busy');
@@ -731,7 +730,6 @@ async function submit() {
     fd.append('resolution', S.res);
     fd.append('skillId', $('#skillSel').value);
     fd.append('watermark', String($('#watermark').checked));
-    fd.append('muteAudio', String($('#muteAudio').checked));
     if (S.promptCustom) fd.append('promptOverride', $('#promptBox').value);
     for (const a of ordered()) fd.append(a.kind, a.file, a.file.name);
     const { job } = await api('/api/talk', { method: 'POST', body: fd });
@@ -1150,12 +1148,14 @@ function refreshStepper() {
 }
 
 const STAGES = [
-  { k: 'prep', t: '处理素材', d: '压缩图片、截取参考音视频' },
+  { k: 'prep', t: '处理素材', d: '压缩图片、准备参考音色' },
   { k: 'submit', t: '提交任务', d: '发送到 MiniMax H3' },
   { k: 'moderating', t: '内容审核', d: '平台安全审核' },
   { k: 'queued', t: '排队等待', d: '等待算力' },
-  { k: 'running', t: '生成视频', d: '提示词优化 → 生成 → 上传' },
+  { k: 'running', t: '生成静音画面', d: '提示词优化 → 生成 → 上传' },
   { k: 'download', t: '下载视频', d: '保存到本地' },
+  { k: 'dubbing', t: '准备配音', d: '按文案合成，或使用上传的对白' },
+  { k: 'lipsync', t: '对口型', d: '用配音校准人物口型' },
   { k: 'analyze', t: 'AI 识别花字', d: 'Gemini 看完视频，写封面、标题与字幕' },
 ];
 const IMPORT_STAGES = [
@@ -1164,7 +1164,7 @@ const IMPORT_STAGES = [
 ];
 
 function stageIndex(job, stages) {
-  const map = { preparing: 'prep', submitting: 'submit', downloading: 'download', analyzing: 'analyze' };
+  const map = { preparing: 'prep', submitting: 'submit', downloading: 'download', dubbing: 'dubbing', lipsync: 'lipsync', analyzing: 'analyze' };
   let k = map[job.status];
   if (job.status === 'generating') {
     const h = job.h3?.status;
@@ -1174,6 +1174,7 @@ function stageIndex(job, stages) {
   if (!k) {
     // 失败 / 取消：停在最后到达的阶段
     if (job.video) return stages.length - 1;
+    if (job.dubStage) return stages.findIndex((s) => s.k === job.dubStage);
     if (job.taskId) return stages.findIndex((s) => s.k === (job.h3?.status === 'running' ? 'running' : job.h3?.status === 'queued' ? 'queued' : 'moderating'));
     return job.prompt ? 1 : 0;
   }
@@ -1183,7 +1184,8 @@ function stageIndex(job, stages) {
 function renderProgress() {
   const j = S.job;
   if (!j) return;
-  const stages = j.imported ? (j.input?.useAI === false ? IMPORT_STAGES.slice(0, 1) : IMPORT_STAGES) : STAGES;
+  const stages = j.imported ? (j.input?.useAI === false ? IMPORT_STAGES.slice(0, 1) : IMPORT_STAGES)
+    : j.input?.postDub ? STAGES : STAGES.filter((s) => !['dubbing', 'lipsync'].includes(s.k));
   const cur = stageIndex(j, stages);
   const failed = j.status === 'failed' || j.status === 'cancelled';
   $('#timeline').innerHTML = stages
@@ -1211,10 +1213,12 @@ function renderProgress() {
     .join('');
 
   const titles = {
-    preparing: ['正在处理素材', '压缩图片、截取并转码参考音视频'],
+    preparing: ['正在处理素材', '压缩图片并准备参考音色'],
     submitting: ['正在提交任务', '把素材和提示词发送给 MiniMax H3'],
-    generating: ['正在生成视频', 'MiniMax H3 正在创作你的口播视频'],
+    generating: ['正在生成视频', j.input?.postDub ? 'MiniMax H3 正在生成静音画面' : 'MiniMax H3 正在生成口播视频'],
     downloading: [j.imported ? '正在导入视频' : '正在下载视频', '马上就好'],
+    dubbing: ['正在准备配音', '配音完成后会自动对口型'],
+    lipsync: ['正在对口型', '正在让人物口型匹配配音'],
     analyzing: ['AI 正在识别花字', 'Gemini 正在观看视频'],
     failed: j.imported ? ['处理失败', '可以返回重新上传'] : ['生成失败', '可以返回修改后重新提交'],
     cancelled: ['任务已取消', '可以返回修改后重新提交'],
@@ -1635,7 +1639,7 @@ function renderCheck() {
   const list = extras
     .map((e) => {
       const cut = cutIds.has(e.id);
-      const label = cut ? (e.where === 'tail' ? '已自动剪掉' : '已剪掉') : '';
+      const label = cut ? (e.where === 'tail' && !j.input?.postDub ? '已自动剪掉' : '已剪掉') : '';
       const btn = cut
         ? `<button class="btn btn-ghost btn-sm" data-uncut="${esc(e.id)}" ${busy ? 'disabled' : ''}>${icon('rotate')}恢复</button>`
         : `<button class="btn btn-danger-ghost btn-sm" data-cut="${esc(e.id)}" ${busy ? 'disabled' : ''}>${icon('scissors')}剪掉</button>`;
@@ -1651,7 +1655,7 @@ function renderCheck() {
   card.querySelector('.ck-body').innerHTML = `${err}${status}
     ${diff ? `<div class="ck-diff">${diff}</div>` : ''}
     ${list ? `<ul class="ck-list">${list}</ul>` : ''}
-    <p class="hint">字幕一律用文案原文，只借用听写出来的时间点。剪掉中间的话会形成跳剪；结尾多出的话会自动剪掉，随时可以恢复。</p>`;
+    <p class="hint">${j.input?.postDub ? '先试听配音核对标记，确认后可以手动剪辑或调整字幕。' : '字幕一律用文案原文，只借用听写出来的时间点。剪掉中间的话会形成跳剪，结尾多出的话会自动剪掉。'}</p>`;
 }
 
 function onCheckClick(e) {
@@ -1758,7 +1762,7 @@ function updatePreviewChrome() {
   $('#talkBusy').hidden = !busy;
   $('#talkBusy').classList.toggle('is-fail', !!(showJob && !hasVideo && !busy));
   if (busy) {
-    const t = { preparing: '正在处理素材', submitting: '正在提交任务', generating: '视频生成中', downloading: j.imported ? '正在导入视频' : '正在下载视频' };
+    const t = { preparing: '正在处理素材', submitting: '正在提交任务', generating: '视频生成中', downloading: j.imported ? '正在导入视频' : '正在下载视频', dubbing: '正在准备配音', lipsync: '正在对口型' };
     $('#busyText').textContent = t[j.status] || '处理中';
     const eta = fmtEta(j.h3?.eta);
     $('#busySub').textContent = j.status === 'generating' ? (eta ? `预计还需 ${eta}` : j.message || '通常需要 2~6 分钟') : '请稍候';
