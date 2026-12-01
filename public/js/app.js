@@ -64,7 +64,7 @@ async function main() {
     renderDrawer();
   });
   refreshCount();
-  syncPendingWorks();
+  syncWorks();
 
   if (cfg.keys && (!cfg.keys.h3 || !cfg.keys.fal)) toast('.env 里缺少 API Key，请检查 H3_API_KEY / FAL_KEY', 'err', 8000);
 }
@@ -115,11 +115,11 @@ function refreshCount() {
 
 const PENDING = new Set(['preparing', 'submitting', 'generating', 'downloading', 'dubbing', 'lipsync', 'analyzing', 'composing', 'cutting', 'rendering']);
 let syncingWorks;
-function syncPendingWorks() {
+function syncWorks() {
   if (syncingWorks) return;
-  const pending = jobsCache.filter((j) => PENDING.has(j.status));
-  if (!pending.length) return;
-  syncingWorks = Promise.allSettled(pending.map(async (j) => {
+  const stale = jobsCache.filter((j) => PENDING.has(j.status) || (j.kind === 'talk' && j.status === 'done' && !j.finalThumb));
+  if (!stale.length) return;
+  syncingWorks = Promise.allSettled(stale.map(async (j) => {
     const { job } = await api(`/api/jobs/${j.id}`);
     if (hasWork(j.id)) rememberWork(job);
   })).finally(() => {
@@ -134,7 +134,7 @@ function openDrawer() {
   d.classList.add('is-open');
   d.setAttribute('aria-hidden', 'false');
   refreshCount();
-  syncPendingWorks();
+  syncWorks();
 }
 function closeDrawer() {
   $('#drawerMask').hidden = true;

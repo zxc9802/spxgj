@@ -1703,6 +1703,7 @@ function setScreenRatio(r) {
 function clearVideoSrc() {
   const v = $('#talkVideo');
   v.pause();
+  v.removeAttribute('poster');
   v.removeAttribute('src');
   v.load();
   delete v.dataset.src;
@@ -1735,6 +1736,7 @@ function updateLocalPreview() {
     else setScreenRatio('9:16');
     const v = $('#talkVideo');
     if (v.dataset.src !== S.imp.url) {
+      v.removeAttribute('poster');
       v.dataset.src = S.imp.url;
       v.src = S.imp.url;
     }
@@ -1778,7 +1780,10 @@ function updatePreviewChrome() {
   if (hasVideo) {
     setScreenRatioDims(j.video.width, j.video.height);
     const v = $('#talkVideo');
-    const want = S.pv === 'final' && j.final ? j.final.url : j.video.url;
+    const final = S.pv === 'final' ? j.final : null;
+    const want = final?.url || j.video.url;
+    const poster = final?.thumb || '';
+    if ((v.getAttribute('poster') || '') !== poster) v.poster = poster;
     if (v.dataset.src !== want) {
       v.dataset.src = want;
       v.src = want;

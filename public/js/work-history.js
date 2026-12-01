@@ -16,13 +16,15 @@ export function rememberWork(job) {
     forgetWork(job.id);
     return;
   }
+  const finalThumb = job.kind === 'talk' ? job.final?.thumb : undefined;
   ls.set(key, {
     id: job.id,
     kind: job.kind,
     imported: !!job.imported,
     title: job.title,
     status: job.status,
-    thumb: job.kind === 'talk' ? job.video?.thumb : job.thumb,
+    thumb: job.kind === 'talk' ? finalThumb || job.video?.thumb : job.thumb,
+    finalThumb,
     updatedAt: job.updatedAt,
     savedAt,
     expiresAt: savedAt + RETENTION,

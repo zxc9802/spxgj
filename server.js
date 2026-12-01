@@ -68,11 +68,16 @@ app.get(
 );
 
 /* ---------------- 任务列表 ---------------- */
-app.get('/api/jobs/:id', (req, res) => {
-  const j = store.get(req.params.id);
+app.get('/api/jobs/:id', wrap(async (req, res) => {
+  const { id } = req.params;
+  let j = store.get(id);
+  if (j?.kind === 'talk' && j.status === 'done' && j.final?.url && !j.final.thumb) {
+    await talk.ensureFinalThumb(id);
+    j = store.get(id);
+  }
   if (!j) return res.status(404).json({ error: '任务不存在' });
   res.json({ job: publicJob(j) });
-});
+}));
 
 app.delete(
   '/api/jobs/:id',
