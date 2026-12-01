@@ -916,8 +916,7 @@ function renderImportTemplates() {
       S.imp.templateId = b.dataset.id;
       saveImportPrefs();
       grid.querySelectorAll('.tpl').forEach((x) => x.classList.toggle('is-on', x === b));
-      // 先停在封面给用户看，点播放再看正片
-      if (S.imp.file) setPv('cover');
+      if (S.imp.file) setPv(getTemplate(S.imp.templateId).cover ? 'cover' : 'body');
     })
   );
 }
@@ -1272,11 +1271,10 @@ function texts(tplId = S.overlay?.templateId) {
 
 /** 预览里封面停留的秒数（仅首帧时按 0 处理，正片从头显示） */
 function coverEndSec() {
-  if (isLocalPv()) {
-    const th = getTemplate(S.imp.templateId).coverHold;
-    return th ? coverSeconds(th) : 0;
-  }
-  const h = S.overlay?.coverHold;
+  const local = isLocalPv();
+  const tpl = getTemplate(local ? S.imp.templateId : S.overlay?.templateId);
+  if (!tpl.cover) return 0;
+  const h = local ? tpl.coverHold : S.overlay?.coverHold;
   return !h || h === 'frame' ? 0 : coverSeconds(h);
 }
 
@@ -1362,10 +1360,13 @@ function renderEditor(prevStatus) {
 /** 模板卡片：左封面、右正片 */
 function tplCardHTML(t, { cover, body, bg, on }) {
   const style = bg ? `style="background-image:url('${bg}')"` : '';
+  const coverFrame = t.cover
+    ? `<div class="tpl-frame" ${style} data-k="${t.coverHold ? `封面 ${t.coverHold}s` : '封面'}"><div class="fz-stage"><div class="fz-layer">${coverHTML(t, { cover, body })}</div></div></div>`
+    : '';
   return `<button class="tpl ${on ? 'is-on' : ''}" data-id="${t.id}" type="button">
       <div class="tpl-mini">
-        <div class="tpl-frame" ${style} data-k="${t.coverHold ? `封面 ${t.coverHold}s` : '封面'}"><div class="fz-stage"><div class="fz-layer">${coverHTML(t, { cover, body })}</div></div></div>
-        <div class="tpl-frame" ${style} data-k="正片"><div class="fz-stage"><div class="fz-layer">${renderLayer(t, 'body', body)}${renderSubtitle(t, t.sample.subtitle, { bilingual: !!t.bilingualDefault })}</div></div></div>
+        ${coverFrame}
+        <div class="tpl-frame${t.cover ? '' : ' is-single'}" ${style} data-k="正片"><div class="fz-stage"><div class="fz-layer">${renderLayer(t, 'body', body)}${renderSubtitle(t, t.sample.subtitle, { bilingual: !!t.bilingualDefault })}</div></div></div>
       </div>
       <div class="tpl-info"><span class="tpl-name"><b></b>${t.name}</span><span class="tpl-desc">${t.tagline}</span></div>
     </button>`;
@@ -1387,11 +1388,15 @@ function renderTemplates() {
       if (S.overlay.coverHold === prevDefault && nextDefault !== prevDefault) {
         S.overlay.coverHold = nextDefault;
         S.setCoverHold(nextDefault, true);
-        renderSubs();
+      }
+      if (S.overlay.templateId === 'E') {
+        S.overlay.subtitles.bilingual = true;
+        $('#subBilingual').checked = true;
       }
       $$('#tplGrid .tpl').forEach((x) => x.classList.toggle('is-on', x === b));
       renderSlots();
-      updateOverlay(true);
+      renderSubs();
+      updatePreviewChrome();
       scheduleSave();
     })
   );
@@ -1401,6 +1406,12 @@ const refreshTplMinis = debounce(renderTemplates, 400);
 
 function renderSlots() {
   const tpl = getTemplate(S.overlay.templateId);
+  $('#textTabs').hidden = !tpl.cover;
+  $('#coverHoldField').hidden = !tpl.cover;
+  if (!tpl.cover && S.tab !== 'body') {
+    S.tab = 'body';
+    $$('#textTabs button').forEach((b) => b.classList.toggle('is-on', b.dataset.tab === S.tab));
+  }
   const kind = S.tab;
   const slots = slotsOf(tpl, kind);
   const vals = texts()[kind];
@@ -1734,7 +1745,11 @@ function updateLocalPreview() {
 }
 
 function updatePreviewChrome() {
-  if (S.flow === 'import' && S.view === 'form') return updateLocalPreview();
+  const importForm = S.flow === 'import' && S.view === 'form';
+  const tpl = getTemplate(importForm ? S.imp.templateId : S.overlay?.templateId);
+  $('#pvSeg button[data-v="cover"]').hidden = !tpl.cover;
+  if (!tpl.cover && S.pv === 'cover') S.pv = 'body';
+  if (importForm) return updateLocalPreview();
   const j = S.job;
   const showJob = j && S.view !== 'form';
   const hasVideo = showJob && !!j.video;

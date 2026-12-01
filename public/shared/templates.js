@@ -1,7 +1,7 @@
 /**
  * 花字模板（前端预览 + 后端 Puppeteer 合成共用，保证所见即所得）
  *
- * - cover：封面，只出现在视频第一帧
+ * - cover：封面（可选），默认只出现在视频第一帧
  * - body ：正片，除第一帧外全程固定
  * - subtitle：字幕样式（可选）
  *
@@ -193,6 +193,36 @@ export const TEMPLATES = [
       trans: { size: 3.8, fill: '#FFFFFF', stroke: '#08202D', sw: 0.4, weight: 700 },
     },
   },
+  {
+    id: 'E',
+    name: '老王双语口播',
+    tagline: '顶部双行黄字 · 白色黑边中英字幕',
+    bilingualDefault: true,
+    bodyNote: '从第一帧起全程固定在顶部，两行连起来是一句观点或金句',
+    sample: {
+      cover: [],
+      body: ['当下这个时代做生意', '不要做得低三下四'],
+      subtitle: { text: '当下这个利润很微薄的年代', trans: 'In this era of meager profits,' },
+    },
+    hl: { fill: '#FADD00', stroke: '#000000' },
+    body: {
+      blocks: [
+        {
+          top: 4.45, anchor: 'top', lh: 1.28,
+          lines: [
+            { key: 'b1', label: '第 1 行 · 黄色', hint: '话题或观点前半句', max: 10, size: 9.5, fill: '#FADD00', stroke: '#000000', sw: 0.78, weight: 700 },
+            { key: 'b2', label: '第 2 行 · 黄色', hint: '同一观点后半句', max: 10, size: 9.5, fill: '#FADD00', stroke: '#000000', sw: 0.78, weight: 700 },
+          ],
+        },
+      ],
+    },
+    subtitle: {
+      top: 66.3,
+      transCenter: 78,
+      main: { size: 6.8, fill: '#FFFFFF', stroke: '#000000', sw: 0.6, weight: 500 },
+      trans: { size: 6.6, fill: '#FFFFFF', stroke: '#000000', sw: 0.55, weight: 500, lh: 1.08 },
+    },
+  },
 ];
 
 /** 封面停留的秒数（'frame' = 只有第一帧） */
@@ -206,7 +236,7 @@ export function getTemplate(id) {
 
 /** 某个层（cover/body）的所有文字槽位，按顺序展开 */
 export function slotsOf(tpl, kind) {
-  return tpl[kind].blocks.flatMap((b) => b.lines);
+  return tpl[kind]?.blocks.flatMap((b) => b.lines) ?? [];
 }
 
 const CJK = /[⺀-鿿豈-﫿＀-￯　-〿\u{20000}-\u{2FFFF}]/u;
@@ -250,6 +280,7 @@ function lineHTML(text, st, hl, { maxW = 90, fit = true, wrap = false } = {}) {
     `--hlf:${hl.fill}`,
     `--hls:${hl.stroke}`,
   ];
+  if (st.lh) vars.push(`--lh:${st.lh}`);
   if (st.glow) vars.push(`--glow:${st.glow}`);
   if (st.grad) vars.push(`--grad:${st.grad}`);
   if (st.skew) vars.push(`--skew:${st.skew}deg`);
@@ -278,6 +309,7 @@ function lineHTML(text, st, hl, { maxW = 90, fit = true, wrap = false } = {}) {
  * @param {string[]} lines 文字（与 slotsOf 顺序一致）
  */
 export function renderLayer(tpl, kind, lines = []) {
+  if (!tpl[kind]) return '';
   let i = 0;
   return tpl[kind].blocks
     .map((b) => {
@@ -301,11 +333,12 @@ export function renderLayer(tpl, kind, lines = []) {
 export function renderSubtitle(tpl, sub, { bilingual = false } = {}) {
   if (!sub || !(sub.text || '').trim()) return '';
   const s = tpl.subtitle;
-  let html = lineHTML(sub.text.trim(), s.main, tpl.hl, { maxW: 88 });
-  if (bilingual && (sub.trans || '').trim()) {
-    html += lineHTML(sub.trans.trim(), s.trans, tpl.hl, { fit: false, wrap: true, maxW: 86 });
-  }
-  return `<div class="fz-block fz-sub" style="top:${s.top}cqh">${html}</div>`;
+  const main = lineHTML(sub.text.trim(), s.main, tpl.hl, { maxW: 88 });
+  const translation = bilingual ? (sub.trans || '').trim() : '';
+  const separate = s.transCenter != null;
+  const trans = translation ? lineHTML(translation, s.trans, tpl.hl, { fit: false, wrap: true, maxW: separate ? 88 : 86 }) : '';
+  return `<div class="fz-block fz-sub" style="top:${s.top}cqh">${main}${separate ? '' : trans}</div>` +
+    (separate && trans ? `<div class="fz-block fz-sub is-center" style="top:${s.transCenter}cqh">${trans}</div>` : '');
 }
 
 /** 给 AI 的模板说明（自动根据模板定义生成，保持一致） */
@@ -315,7 +348,7 @@ export function templateSpecForPrompt() {
       slotsOf(t, kind)
         .map((s, idx) => `    ${idx + 1}. ${s.label}：${s.hint}，不超过 ${s.max} 个字`)
         .join('\n');
-    const coverNote = t.coverNote || '只在第一帧出现，要非常抓眼球';
+    const coverNote = t.cover ? (t.coverNote || '只在第一帧出现，要非常抓眼球') : '留空，返回 []';
     const bodyNote = t.bodyNote || '全程固定在画面上';
     return `模板 ${t.id}「${t.name}」（${t.tagline}）\n  cover 封面（${coverNote}）：\n${fmt('cover')}\n  body 正片标题（${bodyNote}）：\n${fmt('body')}\n  参考示例：cover=${JSON.stringify(t.sample.cover)}，body=${JSON.stringify(t.sample.body)}`;
   }).join('\n\n');

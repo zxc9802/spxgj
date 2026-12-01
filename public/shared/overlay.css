@@ -44,7 +44,7 @@
   white-space: normal;
   text-align: center;
   max-width: calc(var(--maxw) * 1cqw);
-  line-height: 1.22;
+  line-height: var(--lh, 1.22);
   margin-top: calc(var(--u) * 0.4);
 }
 .fz-line > span { grid-area: 1 / 1; }
