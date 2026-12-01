@@ -11,6 +11,10 @@
  */
 
 const BLACK = '#121212';
+const LAO_WANG_TITLE_LINES = [
+  { key: 'b1', label: '第 1 行 · 黄色', hint: '话题或观点前半句', max: 10, size: 9.5, fill: '#FADD00', stroke: '#000000', sw: 0.78, weight: 700 },
+  { key: 'b2', label: '第 2 行 · 黄色', hint: '同一观点后半句', max: 10, size: 9.5, fill: '#FADD00', stroke: '#000000', sw: 0.78, weight: 700 },
+];
 
 export const TEMPLATES = [
   {
@@ -196,24 +200,23 @@ export const TEMPLATES = [
   {
     id: 'E',
     name: '老王双语口播',
-    tagline: '顶部双行黄字 · 白色黑边中英字幕',
-    coverFromBody: true, // 封面预览直接沿用正片首帧的花字
+    tagline: '封面中下部双行黄字 · 正片顶部标题和双语字幕',
     bilingualDefault: true,
-    bodyNote: '从第一帧起全程固定在顶部，两行连起来是一句观点或金句',
+    bodyNote: '正片固定在顶部，封面复用这两行标题，两行连起来是一句观点或金句',
     sample: {
       cover: [],
       body: ['当下这个时代做生意', '不要做得低三下四'],
       subtitle: { text: '当下这个利润很微薄的年代', trans: 'In this era of meager profits,' },
     },
     hl: { fill: '#FADD00', stroke: '#000000' },
+    coverFromBody: {
+      blocks: [{ top: 63.5, anchor: 'center', lh: 1.25, lines: LAO_WANG_TITLE_LINES.map((line) => ({ ...line, size: 10 })) }],
+    },
     body: {
       blocks: [
         {
           top: 4.45, anchor: 'top', lh: 1.28,
-          lines: [
-            { key: 'b1', label: '第 1 行 · 黄色', hint: '话题或观点前半句', max: 10, size: 9.5, fill: '#FADD00', stroke: '#000000', sw: 0.78, weight: 700 },
-            { key: 'b2', label: '第 2 行 · 黄色', hint: '同一观点后半句', max: 10, size: 9.5, fill: '#FADD00', stroke: '#000000', sw: 0.78, weight: 700 },
-          ],
+          lines: LAO_WANG_TITLE_LINES,
         },
       ],
     },
@@ -310,9 +313,10 @@ function lineHTML(text, st, hl, { maxW = 90, fit = true, wrap = false } = {}) {
  * @param {string[]} lines 文字（与 slotsOf 顺序一致）
  */
 export function renderLayer(tpl, kind, lines = []) {
-  if (!tpl[kind]) return '';
+  const layout = kind === 'cover' ? tpl.coverFromBody || tpl.cover : tpl[kind];
+  if (!layout) return '';
   let i = 0;
-  return tpl[kind].blocks
+  return layout.blocks
     .map((b) => {
       const inner = b.lines
         .map((st) => {
@@ -350,7 +354,8 @@ export function templateSpecForPrompt() {
       slotsOf(t, kind)
         .map((s, idx) => `    ${idx + 1}. ${s.label}：${s.hint}，不超过 ${s.max} 个字`)
         .join('\n');
-    const coverNote = t.cover ? (t.coverNote || '只在第一帧出现，要非常抓眼球') : '留空，返回 []';
+    const coverNote = t.cover ? (t.coverNote || '只在第一帧出现，要非常抓眼球')
+      : t.coverFromBody ? '首帧复用正片标题，这里返回 []' : '留空，返回 []';
     const bodyNote = t.bodyNote || '全程固定在画面上';
     return `模板 ${t.id}「${t.name}」（${t.tagline}）\n  cover 封面（${coverNote}）：\n${fmt('cover')}\n  body 正片标题（${bodyNote}）：\n${fmt('body')}\n  参考示例：cover=${JSON.stringify(t.sample.cover)}，body=${JSON.stringify(t.sample.body)}`;
   }).join('\n\n');

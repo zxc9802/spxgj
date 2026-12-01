@@ -2,7 +2,7 @@ import {
   $, $$, api, toast, icon, hydrateIcons, setIcon, confirmModal, esc, fmtClock, fmtMMSS, fmtEta,
   debounce, ls, setRangeFill, bindSeg, mediaDuration, downloadName, uploadForm,
 } from './ui.js';
-import { TEMPLATES, getTemplate, slotsOf, renderLayer, renderSubtitle, visibleLength, coverSeconds } from '/shared/templates.js?v=cover-preview';
+import { TEMPLATES, getTemplate, slotsOf, renderLayer, renderSubtitle, visibleLength, coverSeconds } from '/shared/templates.js?v=cover-layout';
 import { langOf, countUnits, estimateSpeechSeconds, durationFor, normalizeSpeechSpeed, DUR_MAX, SPARE_WARN } from '/shared/speech.js?v=speech-speed';
 import { loadLibrary, onLibrary, libItems, libItem, saveToLibrary, deleteFromLibrary, libFile } from './library.js';
 
@@ -1335,10 +1335,11 @@ function texts(tplId = S.overlay?.templateId) {
   return t;
 }
 
-/** 预览里封面停留的秒数（仅首帧时按 0 处理，正片从头显示） */
+/** 预览中封面结束的时间，单帧版式按视频帧率估算。 */
 function coverEndSec() {
   const local = isLocalPv();
   const tpl = getTemplate(local ? S.imp.templateId : S.overlay?.templateId);
+  if (tpl.coverFromBody) return coverSeconds('frame', local ? undefined : S.job?.video?.fps);
   if (!tpl.cover) return 0;
   const h = local ? tpl.coverHold : S.overlay?.coverHold;
   return !h || h === 'frame' ? 0 : coverSeconds(h);
@@ -1363,7 +1364,8 @@ function onCoverHoldChange() {
 
 /** 封面层 HTML：bodyOnCover 的模板在封面期间也显示正片标题 */
 function coverHTML(tpl, tx) {
-  return (tpl.bodyOnCover ? renderLayer(tpl, 'body', tx.body) : '') + renderLayer(tpl, 'cover', tx.cover);
+  const lines = tpl.coverFromBody ? tx.body : tx.cover;
+  return (tpl.bodyOnCover ? renderLayer(tpl, 'body', tx.body) : '') + renderLayer(tpl, 'cover', lines);
 }
 
 function hasCoverPreview(tpl) {
@@ -1432,11 +1434,11 @@ function renderEditor(prevStatus) {
 }
 
 /** 模板卡片：左封面、右正片 */
-function tplCardHTML(t, { cover, body, bg, on, firstSub = t.sample.subtitle, bilingual = t.bilingualDefault }) {
+function tplCardHTML(t, { cover, body, bg, on }) {
   const style = bg ? `style="background-image:url('${bg}')"` : '';
   const showCover = hasCoverPreview(t);
   const coverFrame = showCover
-    ? `<div class="tpl-frame" ${style} data-k="${t.coverHold ? `封面 ${t.coverHold}s` : '封面'}"><div class="fz-stage"><div class="fz-layer">${t.coverFromBody ? bodyHTML(t, body, firstSub, bilingual) : coverHTML(t, { cover, body })}</div></div></div>`
+    ? `<div class="tpl-frame" ${style} data-k="${t.coverHold ? `封面 ${t.coverHold}s` : '封面'}"><div class="fz-stage"><div class="fz-layer">${coverHTML(t, { cover, body })}</div></div></div>`
     : '';
   return `<button class="tpl ${on ? 'is-on' : ''}" data-id="${t.id}" type="button">
       <div class="tpl-mini">
@@ -1448,13 +1450,11 @@ function tplCardHTML(t, { cover, body, bg, on, firstSub = t.sample.subtitle, bil
 }
 
 function renderTemplates() {
-  const firstSub = currentSub(0);
-  const { bilingual } = S.overlay.subtitles;
   $('#tplGrid').innerHTML = TEMPLATES.map((t) => {
     const tx = texts(t.id);
     const cover = tx.cover.some((s) => s.trim()) ? tx.cover : t.sample.cover;
     const body = tx.body.some((s) => s.trim()) ? tx.body : t.sample.body;
-    return tplCardHTML(t, { cover, body, bg: S.job?.video?.thumb, on: S.overlay.templateId === t.id, firstSub, bilingual });
+    return tplCardHTML(t, { cover, body, bg: S.job?.video?.thumb, on: S.overlay.templateId === t.id });
   }).join('');
   $$('#tplGrid .tpl').forEach((b) =>
     b.addEventListener('click', () => {
@@ -1523,6 +1523,7 @@ function renderSlots() {
       cnt.classList.toggle('is-over', len > s.max);
       if (S.pv !== kind && S.pv !== 'final' && !(tpl.coverFromBody && S.pv === 'cover')) setPv(kind, { skipCover: true });
       updateOverlay(true);
+      refreshTplMinis();
       scheduleSave();
     })
   );
@@ -1600,7 +1601,6 @@ function addSub() {
 
 let saveTimer = null;
 function scheduleSave() {
-  refreshTplMinis();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveOverlay, 700);
 }
@@ -1922,13 +1922,13 @@ function updateOverlay(force) {
   const tx = local ? tpl.sample : texts();
   const v = $('#talkVideo');
   let html;
-  if ((S.pv === 'cover' && !tpl.coverFromBody) || v.currentTime < coverEndSec()) {
+  if (S.pv === 'cover' || v.currentTime < coverEndSec()) {
     // 封面期间：和成片一致，只显示封面层（字幕不显示）
     html = coverHTML(tpl, tx);
   } else if (local) {
     html = bodyHTML(tpl, tx.body, tpl.sample.subtitle, tpl.bilingualDefault);
   } else {
-    const sub = currentSub(S.pv === 'cover' ? 0 : v.currentTime);
+    const sub = currentSub(v.currentTime);
     html = bodyHTML(tpl, tx.body, sub, S.overlay.subtitles.bilingual);
     // 字幕列表高亮
     const idx = sub ? S.overlay.subtitles.items.indexOf(sub) : -1;
