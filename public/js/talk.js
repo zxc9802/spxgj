@@ -1163,7 +1163,7 @@ function applyJob(job) {
       const ex = job.check?.extras || [];
       const auto = ex.filter((e) => (job.edit?.cutIds || []).includes(e.id));
       const left = ex.length - auto.length;
-      let msg = 'Gemini 已写好花字和字幕';
+      let msg = job.overlay?.subtitles?.items?.length ? '花字和双语字幕已生成' : '花字已生成，未检测到对白';
       if (auto.length) msg += '，结尾多出的话已自动剪掉';
       if (left) msg += `；有 ${left} 处文案以外的话，请在「台词校对」里处理`;
       toast(msg, left ? 'info' : 'ok', left ? 6500 : 3500);
@@ -1206,7 +1206,7 @@ const STAGES = [
   { k: 'running', t: '生成静音画面', d: '提示词优化 → 生成 → 上传' },
   { k: 'download', t: '下载视频', d: '保存到本地' },
   { k: 'lipsync', t: '对口型', d: '用配音校准人物口型' },
-  { k: 'analyze', t: 'AI 识别花字', d: 'Gemini 看完视频，写封面、标题与字幕' },
+  { k: 'analyze', t: 'AI 识别花字', d: '生成封面、标题和按音轨对齐的字幕' },
 ];
 const DUBBING_STAGE = { k: 'dubbing', t: '准备配音', d: '按文案合成，或使用上传的对白' };
 const VOICE_FIRST_STAGES = STAGES.toSpliced(1, 0, DUBBING_STAGE);
@@ -1218,7 +1218,7 @@ const H3_AUDIO_STAGES = VOICE_FIRST_STAGES.map((s) => ({
 }[s.k] || s));
 const IMPORT_STAGES = [
   { k: 'download', t: '导入视频', d: '转码并保存' },
-  { k: 'analyze', t: 'AI 识别花字', d: 'Gemini 看完视频，写封面、标题与字幕' },
+  { k: 'analyze', t: 'AI 识别花字', d: '生成封面、标题和按音轨对齐的字幕' },
 ];
 
 function stageIndex(job, stages) {
@@ -1384,7 +1384,7 @@ function renderEditor(prevStatus) {
   if (analyzing) {
     n.hidden = false;
     n.className = 'notice';
-    n.innerHTML = `${icon('loader')} Gemini 正在观看视频，提炼封面大字、标题与字幕…`;
+    n.innerHTML = `${icon('loader')} 正在听写成片音轨并生成双语字幕…`;
     hydrateIcons(n);
   } else if (j.analysisError) {
     n.hidden = false;
@@ -1678,7 +1678,7 @@ function renderCheck() {
   let msg = '';
   if (c.status === 'failed') {
     state = 'warn';
-    msg = '这次没能听写成功，字幕时间是按字数估的，请对着视频检查一下（可以点「AI 重新识别」再试）';
+    msg = c.error === '没有检测到对白' ? '没有检测到对白，请试听成片音轨。' : '听写失败，可以点「AI 重新识别」再试。';
   } else if (c.status === 'mismatch') {
     state = 'warn';
     msg = '听写结果和文案差别很大（可能是模型改了词，或听写不准），字幕先按实际听到的内容生成，请人工检查';
@@ -1732,7 +1732,7 @@ function renderCheck() {
   card.querySelector('.ck-body').innerHTML = `${err}${status}
     ${diff ? `<div class="ck-diff">${diff}</div>` : ''}
     ${list ? `<ul class="ck-list">${list}</ul>` : ''}
-    <p class="hint">${j.input?.postDub ? '先试听配音核对标记，确认后可以手动剪辑或调整字幕。' : '字幕一律用文案原文，只借用听写出来的时间点。剪掉中间的话会形成跳剪，结尾多出的话会自动剪掉。'}</p>`;
+    <p class="hint">${j.input?.postDub ? '先试听配音核对标记，确认后可以手动剪辑或调整字幕。' : '字幕跟随实际对白，剪辑后会同步更新时间。'}</p>`;
 }
 
 function onCheckClick(e) {
