@@ -23,6 +23,11 @@
   align-items: center;
 }
 .fz-block.is-center { transform: translateY(-50%); }
+.fz-sub { top: var(--sub-top, auto); }
+.fz-sub-fixed {
+  /* 字幕换行后如果会越过底部留白，整组往上移。 */
+  transform: translateY(min(0px, calc(97cqh - var(--sub-top) - 100%)));
+}
 .fz-block.has-shadow { filter: drop-shadow(0 calc(var(--u) * 0.35) 0 rgba(0, 0, 0, 0.28)); }
 .fz-block.has-band {
   background: var(--band);
@@ -46,6 +51,11 @@
   max-width: calc(var(--maxw) * 1cqw);
   line-height: var(--lh, 1.22);
   margin-top: calc(var(--u) * 0.4);
+}
+.fz-sub-fixed .fz-wrap { overflow-wrap: anywhere; }
+.fz-sub-fixed .fz-wrap:first-child {
+  line-height: var(--lh, 1.2);
+  margin-top: 0;
 }
 .fz-line > span { grid-area: 1 / 1; }
 .fz-s {

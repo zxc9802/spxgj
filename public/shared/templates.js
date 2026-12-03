@@ -90,7 +90,7 @@ export const TEMPLATES = [
       ],
     },
     subtitle: {
-      top: 89.2,
+      top: 86.2,
       main: { size: 5.4, fill: '#FFFFFF', stroke: BLACK, sw: 0.5, weight: 800 },
       trans: { size: 3.5, fill: '#FFFFFF', stroke: BLACK, sw: 0.38, weight: 700 },
     },
@@ -189,12 +189,13 @@ export const TEMPLATES = [
     },
     subtitle: {
       top: 67.2,
+      fixedSize: true,
       main: {
         size: 10, weight: 900, skew: -7,
         fill: '#4DE8F5', grad: 'linear-gradient(180deg, #C9FEFF 12%, #6CF0FA 48%, #12C2DE 90%)',
         stroke: '#08202D', sw: 0.78, shadow: [0.2, 0.5, 0.3, 'rgba(0,0,0,.5)'],
       },
-      trans: { size: 3.8, fill: '#FFFFFF', stroke: '#08202D', sw: 0.4, weight: 700 },
+      trans: { size: 5, fill: '#FFFFFF', stroke: '#08202D', sw: 0.4, weight: 700 },
     },
   },
   {
@@ -338,12 +339,13 @@ export function renderLayer(tpl, kind, lines = []) {
 export function renderSubtitle(tpl, sub, { bilingual = false } = {}) {
   if (!sub || !(sub.text || '').trim()) return '';
   const s = tpl.subtitle;
-  const main = lineHTML(sub.text.trim(), s.main, tpl.hl, { maxW: 88 });
+  const mainLayout = s.fixedSize ? { fit: false, wrap: true, maxW: 92 } : { maxW: 88 };
+  const main = lineHTML(sub.text.trim(), s.main, tpl.hl, mainLayout);
   const translation = bilingual ? (sub.trans || '').trim() : '';
   const separate = s.transCenter != null;
   const trans = translation ? lineHTML(translation, s.trans, tpl.hl, { fit: false, wrap: true, maxW: separate ? 88 : 86 }) : '';
-  const position = s.bottom == null ? `top:${s.top}cqh` : `bottom:${s.bottom}cqh`;
-  return `<div class="fz-block fz-sub" style="${position}">${main}${separate ? '' : trans}</div>` +
+  const position = s.bottom == null ? `--sub-top:${s.top}cqh` : `bottom:${s.bottom}cqh`;
+  return `<div class="fz-block fz-sub${s.fixedSize ? ' fz-sub-fixed' : ''}" style="${position}">${main}${separate ? '' : trans}</div>` +
     (separate && trans ? `<div class="fz-block fz-sub is-center" style="top:${s.transCenter}cqh">${trans}</div>` : '');
 }
 
